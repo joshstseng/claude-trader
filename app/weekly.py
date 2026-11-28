@@ -32,6 +32,11 @@ def _slips(rs: list[dict]) -> list[float]:
     return [f["slip_bp"] for r in rs for f in r.get("fills", []) if f.get("slip_bp") is not None]
 
 
+def _bp(x: float, vs: str = "the model") -> str:
+    """+0.7 -> '0.7 bp worse than the model'; -0.7 -> '0.7 bp better than the model' (positive = paid more)."""
+    return f"{abs(x):.1f} bp {'worse' if x > 0 else 'better'} than {vs}"
+
+
 def _avg(xs: list[float]) -> float | None:
     return sum(xs) / len(xs) if xs else None
 
@@ -58,12 +63,12 @@ def swing_section(week: list[dict], everything: list[dict]) -> tuple[str, str, l
     ap, am = sum(r["paper_pnl"] for r in everything), sum(r["model_pnl"] for r in everything)
     head = [f"**Swing** · {'⚠️ needs a look' if flags else '✅ on track'}",
             f"  {pt} trade{'' if pt == 1 else 's'} (model {mt}) · paper **{_usd(p)}** vs model {_usd(m)}"
-            + (f" · fills {slip:+.1f} bp vs model" if slip is not None else ""),
+            + (f" · fills {_bp(slip)}" if slip is not None else ""),
             f"  Go-live: week {weeks} of {SWING_WEEKS} · {trades} of {SWING_TRADES} trades"
-            + (f" · fills {all_slip:+.1f} bp (gate ≤ {SWING_SLIP_BP:.0f})" if all_slip is not None else "")]
+            + (f" · fills {_bp(all_slip)} (gate: within {SWING_SLIP_BP:.0f} bp worse)" if all_slip is not None else "")]
     rows = [f"{r['day']}: " + ("off (" + r["off"] + ")" if r.get("off") else
             f"paper {_usd(r['paper_pnl'])} ({r['paper_trades']}) · model {_usd(r['model_pnl'])} ({r['model_trades']}) · "
-            f"v1 {_usd(r['v1_pnl'])}" + (f" · fills {_avg(_slips([r])):+.1f} bp" if _slips([r]) else "")
+            f"v1 {_usd(r['v1_pnl'])}" + (f" · fills {_bp(_avg(_slips([r])))}" if _slips([r]) else "")
             + (" · ⚠️ not flat" if r.get("flat_after_close") is False else "") + (f" · 🛑 {r['halt_why']}" if r.get("halt_why") else ""))
             for r in week]
     detail = ("Each day: paper P&L (closed trades) vs the v1.1 model, the v1 baseline, and the average fill vs the model's "
@@ -81,17 +86,17 @@ def bumi_section(week: list[dict], everything: list[dict], sessions: int) -> tup
     if any(r.get("filled_all") is False for r in week):
         flags.append("some opening orders didn't fill in full")
     if len(week) < sessions:
-        flags.append(f"plans on {len(week)} of {sessions} market days")
+        flags.append(f"plans saved on {len(week)} of {sessions} market days")
     rebal = sum(1 for r in everything if r.get("fills"))
     all_slip = _avg(_slips(everything))
     last = week[-1] if week else None
     if fills:
-        what = f"{len(fills)} fill{'' if len(fills) == 1 else 's'}" + (f" · {slip:+.1f} bp vs the open" if slip is not None else "")
+        what = f"{len(fills)} fill{'' if len(fills) == 1 else 's'}" + (f" · {_bp(slip, 'the open')}" if slip is not None else "")
     else:
         what = "no trades" + (f" · VIX {last['vix']:.1f}, {'calm' if last['calm'] else 'not calm'}" if last else "")
     head = [f"**Bumi** · {'⚠️ needs a look' if flags else ('✅ on track' if rebal else '⏳ waiting for its rules')}",
             f"  {what} · plans made {len(week)} of {sessions} days",
-            f"  Go-live: {rebal} of {BUMI_REBALANCES} rebalances" + (f" · fills {all_slip:+.1f} bp (gate ≤ {BUMI_SLIP_BP:.0f})" if all_slip is not None else "")]
+            f"  Go-live: {rebal} of {BUMI_REBALANCES} rebalances" + (f" · fills {_bp(all_slip, 'the open')} (gate: within {BUMI_SLIP_BP:.0f} bp worse)" if all_slip is not None else "")]
     rows = [f"{r['day']}: plan {r['plan_orders']} order{'' if r['plan_orders'] == 1 else 's'} for the next open · VIX {r['vix']:.1f}"
             + "".join(f" · {f['side']} {f['qty']} {f['sym']} at ${f['price']:,.2f}"
                       + (f" ({f['slip_bp']:+.1f} bp vs open ${f['open']:,.2f})" if f.get("slip_bp") is not None else "") for f in r.get("fills", []))

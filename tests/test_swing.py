@@ -455,6 +455,7 @@ class DailyRecord(Live):
         r = self.routine(cal=Cal(dtime(13, 0))); r.publish = lambda d, x: got.append(x)
         self.at(r, 9, 1); self.at(r, 16, 6)
         self.assertEqual(got[0]["off"], "shortened session")
+        self.assertTrue(any("off today" in x for x in self.reports))          # Uri still gets a report
 
 
 class Pings(unittest.TestCase):

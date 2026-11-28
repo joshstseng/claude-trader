@@ -31,7 +31,7 @@ class Text(unittest.TestCase):
                                            [bu(d) for d in days], [bu(d) for d in days], 5)
         self.assertTrue(text.startswith("📈 **Weekly check · Nov 30 – Dec 4**"))
         self.assertIn("**Swing** · ✅ on track", text)
-        self.assertIn("5 trades (model 5) · paper **+$50** vs model +$40 · fills +0.3 bp vs model", text)
+        self.assertIn("5 trades (model 5) · paper **+$50** vs model +$40 · fills 0.3 bp worse than the model", text)
         self.assertIn("Go-live: week 1 of 6 · 5 of 30 trades", text)
         self.assertIn("**Bumi** · ⏳ waiting for its rules", text)
         self.assertIn("plans made 5 of 5 days", text)
@@ -51,7 +51,7 @@ class Text(unittest.TestCase):
     def test_bumi_counts_rebalances_toward_the_gate(self):
         allr = [bu("2026-12-01", fills=(1.0,)), bu("2026-12-08", fills=(2.0,)), bu("2026-12-09")]
         h, _, _ = weekly.bumi_section(allr[1:], allr, 2)
-        self.assertIn("Go-live: 2 of 3 rebalances · fills +1.5 bp", h)
+        self.assertIn("Go-live: 2 of 3 rebalances · fills 1.5 bp worse than the open", h)
 
 
 class Cal:
@@ -84,6 +84,16 @@ class Due(unittest.TestCase):
         self.log.set_fleet("daily:swing:2026-11-25", json.dumps(sw("2026-11-25")))
         cal = Cal()
         self.assertIsNotNone(head.weekly_plan(self.log, cal, self.at(date(2026, 11, 27), 17, 1)))  # Friday open, Thursday shut
+
+    def test_bumi_days_before_its_first_record_dont_count(self):
+        log = self.log
+        for k, _ in log.fleet_prefix("daily:bumi:"):
+            log.set_fleet(k, None)
+        log.db.execute("DELETE FROM fleet_settings WHERE key LIKE 'daily:bumi:%'"); log.db.commit()
+        log.set_fleet("daily:bumi:2026-12-04", json.dumps(bu("2026-12-04")))      # records start Friday
+        text, _, _ = head.weekly_plan(log, Cal(), self.at(date(2026, 12, 4), 17, 1))
+        self.assertIn("plans made 1 of 1 days", text)
+        self.assertNotIn("needs a look", text.split("**Bumi**")[1])
 
     def test_prefix_lookup(self):
         self.assertEqual([k for k, _ in self.log.fleet_prefix("daily:swing:")], ["daily:swing:2026-12-01", "daily:swing:2026-12-04"])

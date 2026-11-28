@@ -784,6 +784,10 @@ class Routine:
 
     def finish(self, rec: dict, key: str, t: datetime) -> None:
         if rec.get("skip"):
+            try:                                          # Uri's daily summary waits for every bot's report, even on a day off
+                self.report(key, f"⏭️ **Swing v1.1 · {key}** · off today ({rec['skip']}), no trades by design.")
+            except Exception:  # noqa: BLE001
+                log.warning("couldn't hand in the day-off report", exc_info=True)
             rec["summary"] = True
             self.state.save()
             if self.publish is not None:

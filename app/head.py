@@ -369,8 +369,10 @@ def weekly_plan(trade_log: tradelog.TradeLog, calendar, now: datetime):
     bu_all = weekly.records(trade_log.fleet_prefix("daily:bumi:"))
     if not sw_all and not bu_all:
         return None
+    first_bumi = bu_all[0]["day"] if bu_all else None              # count only days since Bumi started saving records
+    bumi_sessions = sum(1 for d in days if calendar.session(d) is not None and (first_bumi is None or d.isoformat() >= first_bumi))
     text, details = weekly.weekly_text(monday, today, [r for r in sw_all if r["day"] in span], sw_all,
-                                       [r for r in bu_all if r["day"] in span], bu_all, sessions)
+                                       [r for r in bu_all if r["day"] in span], bu_all, bumi_sessions)
     return text, details, today.isoformat()
 
 
