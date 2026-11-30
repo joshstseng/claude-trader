@@ -60,6 +60,42 @@ class Customize(unittest.TestCase):
         self.assertEqual(voice.Voice(None, 1, store=store).settings()["voice"], "sonia")
 
 
+class Encryption(unittest.TestCase):
+    def fake(self, version, ready, connected=True):
+        class Sess:
+            pass
+
+        class Conn:
+            dave_protocol_version = version
+            dave_session = Sess() if version else None
+            can_encrypt = ready
+
+        class VC:
+            _connection = Conn()
+            channel = type("C", (), {"name": "General"})()
+            def is_connected(self): return connected
+        v = voice.Voice(None, 1)
+        v.vc = VC()
+        return v
+
+    def test_ready_states(self):
+        self.assertTrue(self.fake(0, False).encryption_state()["ready"])          # unencrypted channel: fine
+        self.assertFalse(self.fake(1, False).encryption_state()["ready"])         # encrypted, handshake not done
+        self.assertTrue(self.fake(1, True).encryption_state()["ready"])
+        self.assertIn("**not ready**", self.fake(1, False).check_text())
+        self.assertIn("connected to **General**", self.fake(1, True).check_text())
+        self.assertIn("not connected", voice.Voice(None, 1).check_text())
+
+    def test_wait_ready_times_out(self):
+        import asyncio
+        self.assertFalse(asyncio.run(self.fake(1, False).wait_ready(timeout=0.5)))
+        self.assertTrue(asyncio.run(self.fake(1, True).wait_ready(timeout=0.5)))
+
+    def test_voice_check_parses(self):
+        for q in ("voice check", "i can't hear you", "check your voice"):
+            self.assertEqual(ask.parse(q).voice, "check", q)
+
+
 class Channel(unittest.TestCase):
     def test_finds_the_owners_channel(self):
         class Ch:

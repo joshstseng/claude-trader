@@ -99,6 +99,8 @@ def voice_change(t: str) -> str | None:
         return "higher"
     if re.search(r"\b(reset|default)\s+(your\s+|the\s+)?voice\b|\bvoice\s+back\s+to\s+(normal|default)\b", t):
         return "reset"
+    if re.search(r"\bvoice\s+(check|status|diagnostics?)\b|\bcheck\s+(your\s+)?voice\b|\bcan'?t\s+hear\s+you\b", t):
+        return "check"
     if re.search(r"\b(test|try)\s+(your|the)\s+voice\b|\bsay\s+something\b", t):
         return "test"
     return None

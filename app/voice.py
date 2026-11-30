@@ -123,6 +123,7 @@ class Voice:
     def __init__(self, client, owner_id: int, store=None):
         self.client, self.owner_id, self.store = client, owner_id, store   # store: fleet settings (fleet/set_fleet)
         self.vc = None
+        self.last_packets = 0
         self._idle: asyncio.Task | None = None
         self._lock = asyncio.Lock()
 
@@ -170,19 +171,59 @@ class Voice:
         self.vc = None
         return was
 
+    def encryption_state(self) -> dict:
+        """Discord's end-to-end voice encryption (DAVE) for this connection. Audio sent before it's ready is dropped by
+        listeners' clients, though the speaking light still shows."""
+        conn = getattr(self.vc, "_connection", None) if self.vc else None
+        version = getattr(conn, "dave_protocol_version", 0) if conn else 0
+        session = getattr(conn, "dave_session", None) if conn else None
+        ready = bool(conn) and (version == 0 or bool(getattr(conn, "can_encrypt", False)))
+        return {"connected": bool(self.vc and self.vc.is_connected()), "channel": getattr(getattr(self.vc, "channel", None), "name", None),
+                "dave_version": version, "session": session is not None, "ready": ready}
+
+    async def wait_ready(self, timeout: float = 8.0) -> bool:
+        end = asyncio.get_running_loop().time() + timeout
+        while asyncio.get_running_loop().time() < end:
+            if self.encryption_state()["ready"]:
+                return True
+            await asyncio.sleep(0.25)
+        return self.encryption_state()["ready"]
+
+    def check_text(self) -> str:
+        st = self.encryption_state()
+        if not st["connected"]:
+            return "I'm not connected to a voice channel right now, sir. Join one and say **join voice**, then ask me again."
+        enc = ("not used on this channel" if st["dave_version"] == 0 else
+               "ready" if st["ready"] else "**not ready**: listeners won't hear me until it is")
+        return (f"Voice check, sir: connected to **{st['channel']}** · Discord voice encryption (protocol v{st['dave_version']}): {enc}"
+                + f" · last reply sent {self.last_packets} audio packets.")
+
     def stop(self) -> bool:
         if self.vc and self.vc.is_playing():
             self.vc.stop()
             return True
         return False
 
-    async def say(self, channel, text: str) -> None:
-        """Join the owner's channel if needed and read text aloud. Errors are logged, never raised."""
+    async def say(self, channel, text: str, notify=None) -> None:
+        """Join the owner's channel if needed and read text aloud. Errors are logged, never raised.
+        notify(text): optional, for telling the owner in chat when the voice can't be heard."""
         spoken = speech_text(text)
         if not spoken:
             return
         async with self._lock:
             if not await self.join(channel):
+                return
+            if not await self.wait_ready():
+                st = self.encryption_state()
+                log.warning("voice: Discord voice encryption not ready (protocol v%s, session %s), so the reply wasn't spoken",
+                            st["dave_version"], st["session"])
+                if notify is not None:
+                    try:
+                        await notify("-# 🔇 Discord's encrypted voice session isn't ready, so you wouldn't hear me. "
+                                     "Text replies still work. Say **leave voice** then **join voice** to retry.")
+                    except Exception:  # noqa: BLE001
+                        pass
+                self._arm_idle()
                 return
             path = os.path.join(tempfile.gettempdir(), "uri-voice.mp3")
             try:
@@ -200,8 +241,11 @@ class Voice:
                     self.vc.stop()
                 done = asyncio.Event()
                 loop = asyncio.get_running_loop()
-                self.vc.play(await discord.FFmpegOpusAudio.from_probe(path), after=lambda e: loop.call_soon_threadsafe(done.set))
+                source = await discord.FFmpegOpusAudio.from_probe(path)
+                counted = _Counted(source)
+                self.vc.play(counted, after=lambda e: loop.call_soon_threadsafe(done.set))
                 await asyncio.wait_for(done.wait(), timeout=120)
+                self.last_packets = counted.n
             except Exception:  # noqa: BLE001
                 log.warning("couldn't speak the reply", exc_info=True)
         self._arm_idle()
@@ -220,3 +264,23 @@ class Voice:
         if self.vc and self.vc.is_connected() and before_channel is not None and before_channel.id == self.vc.channel.id \
                 and (after_channel is None or after_channel.id != self.vc.channel.id):
             await self.leave()
+
+
+class _Counted:
+    """Wraps an audio source to count the packets actually sent (for "voice check")."""
+
+    def __init__(self, source):
+        self.source, self.n = source, 0
+
+    def read(self) -> bytes:
+        data = self.source.read()
+        if data:
+            self.n += 1
+        return data
+
+    def is_opus(self) -> bool:
+        return self.source.is_opus()
+
+    def cleanup(self) -> None:
+        self.source.cleanup()
+

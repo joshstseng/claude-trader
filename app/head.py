@@ -662,6 +662,8 @@ def make_head_bot(cfg: HeadSettings, trade_log: tradelog.TradeLog, calendar):
             elif r.voice == "current":
                 from app.voice import describe
                 text_out = "I'm currently speaking as " + describe(await asyncio.to_thread(self.voice.settings)) + ", sir."
+            elif r.voice == "check":
+                text_out, speak = self.voice.check_text(), False
             elif r.voice == "test":
                 text_out = ("Testing, sir. This is how I sound at the moment." if vchan is not None else
                             "Join a voice channel and ask me again, sir, and I'll say something so you can hear me.")
@@ -684,7 +686,7 @@ def make_head_bot(cfg: HeadSettings, trade_log: tradelog.TradeLog, calendar):
                 files = [discord.File(io.BytesIO(r.journal), filename=f"journal-{datetime.now(NY):%Y-%m-%d}.zip")]
             await message.reply(text_out[:1990], view=view, files=files, mention_author=False)
             if speak and text_out:
-                asyncio.create_task(self.voice.say(vchan, text_out))
+                asyncio.create_task(self.voice.say(vchan, text_out, notify=message.channel.send))
 
         async def on_voice_state_update(self, member, before, after) -> None:
             if member.id == cfg.owner_id:
