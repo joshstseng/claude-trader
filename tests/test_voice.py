@@ -15,7 +15,7 @@ class Speech(unittest.TestCase):
     def test_long_replies_are_cut_politely(self):
         t = voice.speech_text(". ".join(f"Sentence number {i} about the bots" for i in range(60)))
         self.assertLessEqual(len(t), voice.MAX_CHARS + 40)
-        self.assertTrue(t.endswith("The rest is in the chat, sir."))
+        self.assertTrue(t.endswith("The rest is in the chat."))
 
     def test_empty(self):
         self.assertEqual(voice.speech_text("-# only small print"), "")

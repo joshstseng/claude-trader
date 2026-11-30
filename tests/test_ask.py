@@ -121,7 +121,7 @@ class Answers(unittest.TestCase):
                 text = ask.answer(ask.parse(q), Ctx()).text
                 self.assertTrue(any(text.startswith(g) for g in ask.GREET[kind]), (q, text))
                 self.assertTrue(any(text.endswith(f) for f in ask.FOLLOW), text)
-        self.assertEqual(ask.answer(ask.parse("thanks!"), Ctx()).text, "You're very welcome, sir.")
+        self.assertIn(ask.answer(ask.parse("thanks!"), Ctx()).text, ask.THANKS_REPLIES)
 
     def test_greetings_vary_and_fit_the_time(self):
         seen = {ask.greeting(datetime(2026, 11, 30, 9, 0, tzinfo=NY), "hi") for _ in range(200)}
@@ -129,6 +129,11 @@ class Answers(unittest.TestCase):
         self.assertTrue(seen <= set(ask.GREET["morning"]) | set(ask.GREET["plain"]))
         late = {ask.greeting(datetime(2026, 11, 30, 23, 30, tzinfo=NY), "hey") for _ in range(50)}
         self.assertTrue(late <= set(ask.GREET["late"]))
+        self.assertNotIn("sir", ask.answer(ask.parse("help"), Ctx()).text)
+        for q in ("any errors?", "versions", "why isn't bumi trading", "flatten bumi", "pnl"):
+            self.assertNotIn("sir", ask.answer(ask.parse(q), Ctx(records={"bumi": [{"day": "2026-11-27", "plan_orders": 0, "vix": 23.8, "calm": False}]})).text, q)
+        with_sir = sum("sir" in g for gs in ask.GREET.values() for g in gs)
+        self.assertTrue(0 < with_sir < sum(len(gs) for gs in ask.GREET.values()))
         first = lambda xs: xs[0]
         self.assertEqual(ask.greeting(datetime(2026, 11, 30, 14, 0, tzinfo=NY), "hi", pick=first), "Good afternoon, sir.")
 
@@ -140,7 +145,7 @@ class Answers(unittest.TestCase):
         self.assertIn("**Bumi** is holding nothing (cash). Its last plan (Fri Nov 27) has no orders; VIX 23.8, market not calm. No closed trades today.", r.text)
         ctx = Ctx(records={"bumi": [{"day": "2026-11-27", "plan_orders": 0, "vix": 23.81, "calm": False}]})
         r = ask.answer(ask.parse("why isn't bumi trading?"), ctx)
-        self.assertIn("from Fri Nov 27's close, has no orders, sir. VIX was 23.8", r.text)
+        self.assertIn("from Fri Nov 27's close, has no orders. VIX was 23.8", r.text)
 
     def test_pnl_periods(self):
         ctx = Ctx(numbers={"swing": {"days": {"2026-11-25": {"day_pnl": 11.07}, "2026-11-30": {"day_pnl": 20.0}}, "all_time": 31.07},
@@ -149,7 +154,7 @@ class Answers(unittest.TestCase):
         self.assertIn("since paper trading began: **+$31.07**", ask.answer(ask.parse("how much have we made all time"), ctx).text)
 
     def test_errors(self):
-        self.assertIn("No warnings or errors in the last 24 hours, sir.", ask.answer(ask.parse("any errors?"), Ctx()).text)
+        self.assertIn("No warnings or errors in the last 24 hours.", ask.answer(ask.parse("any errors?"), Ctx()).text)
         e = {"at": "2026-11-30T14:00:00+00:00", "level": "ERROR", "where": "app.swing_live", "msg": "order failed (APIError: boom)"}
         r = ask.answer(ask.parse("anything wrong?"), Ctx(errors={"swing": [e]}))
         self.assertIn("**Swing**: 1 error, 0 warnings in the last 24 hours.", r.text)
@@ -186,12 +191,12 @@ class Answers(unittest.TestCase):
         r = ask.answer(ask.parse("resume all"), Ctx())
         self.assertEqual(r.action, ("global_pause", "off"))
         r = ask.answer(ask.parse("flatten bumi"), Ctx())
-        self.assertEqual(r.confirm, ("bot_command", "flatten:bumi", "bumi")); self.assertIn("Please confirm, sir", r.text)
+        self.assertEqual(r.confirm, ("bot_command", "flatten:bumi", "bumi")); self.assertIn("Please confirm:", r.text)
         self.assertEqual(ask.answer(ask.parse("flatten all"), Ctx()).confirm, ("flatten_all",))
         self.assertIn("doesn't have a pause of its own", ask.answer(ask.parse("pause swing"), Ctx()).text)
 
     def test_help_journal_weekly_versions(self):
-        self.assertIn("Here is what I can answer straight away, sir", ask.answer(ask.parse("help"), Ctx()).text)
+        self.assertIn("Here's what I can answer straight away:", ask.answer(ask.parse("help"), Ctx()).text)
         rec = {"day": "2026-11-25", "symbol": "QQQ", "model_pnl": 3.0, "fills": [],
                "trades": [{"side": -1, "qty": 52, "entry": 610.5, "exit": 610.3, "pnl": 11.07, "time_in": "10:30:00", "time_out": "11:00:00", "why": "back inside the band"}]}
         r = ask.answer(ask.parse("send me the journal"), Ctx(records={"swing": [rec]}))

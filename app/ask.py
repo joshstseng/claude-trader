@@ -3,7 +3,7 @@ matches something Uri knows. Anything else would go to Claude (not switched on y
 can only handle the basics.
 
 parse(text) -> what was asked; answer(asked, ctx) -> a Reply (text, plus any command for Uri to run, a confirmation to
-ask for, or the journal to attach). Uri speaks to the owner professionally and addresses them as "sir".
+ask for, or the journal to attach). Uri speaks to the owner professionally and says "sir" only in conversational moments (greetings, thanks), never in help or data replies.
 """
 from __future__ import annotations
 
@@ -143,20 +143,21 @@ def parse(text: str) -> Asked:
     return a
 
 
-GREET = {
-    "howdy": ["Howdy, sir.", "Howdy yourself, sir.", "Howdy, sir. Saddled up and ready.", "Well, howdy, sir."],
-    "whatsup": ["All systems running, sir.", "Not much, sir. Just keeping an eye on the markets.", "Quiet on my end, sir. The bots are behaving.",
-                "Just minding the fleet, sir.", "Nothing I can't handle, sir.", "Watching the tape, sir. As always."],
-    "greetings": ["Greetings, sir.", "Greetings, sir. Always a pleasure.", "Salutations, sir.", "Greetings, sir. Good to hear from you."],
-    "yo": ["Present and accounted for, sir.", "Right here, sir.", "Yo, sir. I'm listening.", "Reporting for duty, sir."],
-    "plain": ["Hello, sir.", "At your service, sir.", "Hello again, sir.", "Welcome back, sir.", "Good to hear from you, sir.",
-              "Ready when you are, sir.", "Always a pleasure, sir."],
-    "morning": ["Good morning, sir.", "Good morning, sir. I trust you slept well.", "Morning, sir. Coffee first, or the markets?",
-                "Good morning, sir. The bots are up and ready."],
-    "afternoon": ["Good afternoon, sir.", "Good afternoon, sir. I hope the day's treating you well.", "Afternoon, sir."],
-    "evening": ["Good evening, sir.", "Good evening, sir. Winding down?", "Evening, sir. The markets have gone quiet."],
-    "late": ["Burning the midnight oil, sir?", "Up late, sir. I'm here.", "Still awake, sir? I'm at your service."],
+GREET = {   # a mix: some say "sir", some don't, so it doesn't feel scripted
+    "howdy": ["Howdy, sir.", "Howdy yourself.", "Howdy. Saddled up and ready.", "Well, howdy, sir."],
+    "whatsup": ["All systems running.", "Not much, sir. Just keeping an eye on the markets.", "Quiet on my end. The bots are behaving.",
+                "Just minding the fleet.", "Nothing I can't handle, sir.", "Watching the tape. As always."],
+    "greetings": ["Greetings, sir.", "Greetings. Always a pleasure.", "Salutations.", "Greetings, sir. Good to hear from you."],
+    "yo": ["Present and accounted for.", "Right here, sir.", "Yo. I'm listening.", "Reporting for duty."],
+    "plain": ["Hello.", "At your service, sir.", "Hello again.", "Welcome back, sir.", "Good to hear from you.",
+              "Ready when you are.", "Always a pleasure, sir."],
+    "morning": ["Good morning, sir.", "Good morning. I trust you slept well.", "Morning. Coffee first, or the markets?",
+                "Good morning. The bots are up and ready.", "Morning, sir."],
+    "afternoon": ["Good afternoon, sir.", "Good afternoon. I hope the day's treating you well.", "Afternoon.", "Good afternoon."],
+    "evening": ["Good evening, sir.", "Good evening. Winding down?", "Evening. The markets have gone quiet.", "Good evening."],
+    "late": ["Burning the midnight oil, sir?", "Up late, I see. I'm here.", "Still awake? I'm at your service."],
 }
+THANKS_REPLIES = ["You're very welcome, sir.", "My pleasure.", "Anytime.", "Happy to help, sir.", "Of course."]
 FOLLOW = ["How can I help?", "What can I do for you?", "What would you like to know?", "Shall I give you the rundown?",
           "Ask me how we're doing today, or say **help**.", "What's on your mind?"]
 
@@ -357,7 +358,7 @@ def errors_text(ctx) -> str:
             lines.append(f"  `{e['at'][11:16]} UTC` {e['level'].lower()}: {e['msg'][:160]}")
     flags = [f for f in health_flags(ctx) if "error" not in f]
     if not any_ and not flags:
-        return "No warnings or errors in the last 24 hours, sir. Everything is running cleanly."
+        return "No warnings or errors in the last 24 hours. Everything is running cleanly."
     head = "Here is what I found:" if any_ else "No warnings or errors in the last 24 hours."
     return "\n".join([head] + lines + (["Also: " + "; ".join(flags) + "."] if flags else []))
 
@@ -375,19 +376,19 @@ def versions_text(ctx) -> str:
 def bumi_why(ctx) -> str:
     recs = ctx.records("bumi")
     if not recs:
-        return "Bumi hasn't saved a daily plan record yet, sir. Its plans post in #setups about 30 minutes after each close."
+        return "Bumi hasn't saved a daily plan record yet. Its plans post in #setups about 30 minutes after each close."
     r = recs[-1]
     day = date.fromisoformat(r["day"]).strftime("%a %b %-d")
     if r.get("plan_orders"):
         return (f"Bumi's latest plan, from {day}'s close, has {r['plan_orders']} order{'' if r['plan_orders'] == 1 else 's'} "
                 "for the next open. The details are in #setups.")
     calm = "calm" if r.get("calm") else "not calm"
-    return (f"Bumi's latest plan, from {day}'s close, has no orders, sir. VIX was {r['vix']:.1f}, so the market is {calm}: "
+    return (f"Bumi's latest plan, from {day}'s close, has no orders. VIX was {r['vix']:.1f}, so the market is {calm}: "
             "its QQQ core needs VIX under 20 and SPY above its 200-day average. Dip buys need an index ETF above its 200-day "
             "average plus an oversold close, and none qualified. That is Bumi working as designed; it re-checks after every close.")
 
 
-HELP = ("Here is what I can answer straight away, sir:\n"
+HELP = ("Here's what I can answer straight away:\n"
         "• **How are we doing today?** or **what's the rundown?** A summary of the day so far\n"
         "• **How's this week going?** The week so far\n"
         "• **Status**, or **how's Swing / what is Bumi doing?**\n"
@@ -401,7 +402,7 @@ HELP = ("Here is what I can answer straight away, sir:\n"
         "**list voices**, **use the Thomas voice**, **speak faster**\n"
         "Anything else will go to Claude once that's switched on.")
 
-UNKNOWN = ("My apologies, sir. I didn't quite catch that, and my Claude connection isn't switched on yet, so I can only "
+UNKNOWN = ("My apologies, I didn't quite catch that, and my Claude connection isn't switched on yet, so I can only "
            "handle the basics for now. Say **help** to see what I can do.")
 
 
@@ -409,26 +410,26 @@ def command_reply(verb: str, target: str) -> Reply:
     allbots = target in ("all", "everything", "every bot", "the bots", "the fleet", "fleet")
     if verb == "flatten":
         if allbots:
-            return Reply("Please confirm, sir: **flatten all** closes every bot's positions at market and pauses the whole fleet.",
+            return Reply("Please confirm: **flatten all** closes every bot's positions at market and pauses the whole fleet.",
                          confirm=("flatten_all",))
         if target == "bumi":
-            return Reply("Please confirm, sir: **flatten Bumi** sells everything in Bumi's account at market and pauses Bumi. "
+            return Reply("Please confirm: **flatten Bumi** sells everything in Bumi's account at market and pauses Bumi. "
                          "Swing is unaffected.", confirm=("bot_command", "flatten:bumi", "bumi"))
-        return Reply(f"I can only flatten Bumi or all bots by name, sir. For {target.capitalize()}, use **flatten all**, or its own "
+        return Reply(f"I can only flatten Bumi or all bots by name. For {target.capitalize()}, use **flatten all**, or its own "
                      "controls (Swing's Close now button appears when its data drops).")
     on = verb == "pause"
     if allbots:
         return Reply("", action=("global_pause", "on" if on else "off"))
     if target == "bumi":
         return Reply("", action=("bot_command", f"{'pause' if on else 'resume'}:bumi", "bumi"))
-    return Reply(f"{target.capitalize()} doesn't have a pause of its own, sir. **{'Pause' if on else 'Resume'} all** affects every bot.")
+    return Reply(f"{target.capitalize()} doesn't have a pause of its own. **{'Pause' if on else 'Resume'} all** affects every bot.")
 
 
 def answer(a: Asked, ctx) -> Reply:
     if a.command:
         r = command_reply(*a.command)
         if a.greet:
-            r.text = f"{greeting(ctx.now, a.text)} {r.text.replace('Please confirm, sir:', 'Please confirm:')}".strip()
+            r.text = f"{greeting(ctx.now, a.text)} {r.text}".strip()
         return r
     if a.voice and not a.intents:
         return Reply("", voice=a.voice)             # Uri fills in the words once it knows whether you're in voice
@@ -465,7 +466,7 @@ def answer(a: Asked, ctx) -> Reply:
             parts.append(text + "\n-# Spreadsheets attached.")
             journal = data or None
         elif i == "weekly":
-            parts.append(ctx.weekly() or "There's no weekly data yet, sir.")
+            parts.append(ctx.weekly() or "There's no weekly data yet.")
         elif i == "bumi_why":
             parts.append(bumi_why(ctx))
         elif i == "errors":
@@ -477,7 +478,8 @@ def answer(a: Asked, ctx) -> Reply:
         if a.greet and a.thanks:
             return Reply(f"{opener} You're very welcome. Just say the word if you need anything.")
         if a.thanks:
-            return Reply("You're very welcome, sir.")
+            import random
+            return Reply(random.choice(THANKS_REPLIES))
         if a.greet:
             import random
             return Reply(f"{opener} {random.choice(FOLLOW)}")
@@ -487,5 +489,5 @@ def answer(a: Asked, ctx) -> Reply:
         parts[0] = f"{opener} {lead}\n{parts[0]}" if lead else f"{opener}\n{parts[0]}"
     text = "\n\n".join(parts)
     if a.thanks:
-        text += "\n\nAnd you're very welcome, sir."
+        text += "\n\nAnd you're very welcome."
     return Reply(text[:1990], journal=journal)

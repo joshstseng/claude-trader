@@ -626,9 +626,9 @@ def make_head_bot(cfg: HeadSettings, trade_log: tradelog.TradeLog, calendar):
                 token, (action, expires, _) = pend
                 self._pending.pop(token, None)
                 if CANCEL_WORDS.match(text):
-                    await message.reply("Cancelled, sir. Nothing was changed.", mention_author=False)
+                    await message.reply("Cancelled. Nothing was changed.", mention_author=False)
                 elif time.monotonic() > expires:
-                    await message.reply("That confirmation expired, sir. Ask me again if you still want it.", mention_author=False)
+                    await message.reply("That confirmation expired. Ask me again if you still want it.", mention_author=False)
                 else:
                     await message.reply(await self.run_action(action, str(message.author.id)), mention_author=False)
                 return
@@ -638,19 +638,19 @@ def make_head_bot(cfg: HeadSettings, trade_log: tradelog.TradeLog, calendar):
                 r = ask.answer(ask.parse(message.content), ctx)
             except Exception:  # noqa: BLE001
                 log.exception("Ask Uri failed")
-                await message.reply("My apologies, sir. Something went wrong on my end while looking that up.", mention_author=False)
+                await message.reply("My apologies, something went wrong on my end while looking that up.", mention_author=False)
                 return
             text_out, view, files = r.text, None, []
             vchan = self.voice.owner_channel(self.get_guild(cfg.guild_id))
             speak = vchan is not None
             if r.voice == "join":
                 ok = vchan is not None and await self.voice.join(vchan)
-                text_out = (f"{text_out} Joining you in **{vchan.name}**, sir.".strip() if ok else
-                            "You'll need to be in a voice channel first, sir." if vchan is None else
-                            "I couldn't join that voice channel, sir. I may need the Connect and Speak permissions there.")
+                text_out = (f"{text_out} Joining you in **{vchan.name}**.".strip() if ok else
+                            "You'll need to be in a voice channel first." if vchan is None else
+                            "I couldn't join that voice channel. I may need the Connect and Speak permissions there.")
                 speak = ok
             elif r.voice == "leave":
-                text_out = "Leaving the voice channel, sir." if await self.voice.leave() else "I'm not in a voice channel, sir."
+                text_out = "Leaving the voice channel." if await self.voice.leave() else "I'm not in a voice channel."
                 speak = False
             elif r.voice == "stop":
                 self.voice.stop()
@@ -661,19 +661,19 @@ def make_head_bot(cfg: HeadSettings, trade_log: tradelog.TradeLog, calendar):
                 speak = False
             elif r.voice == "current":
                 from app.voice import describe
-                text_out = "I'm currently speaking as " + describe(await asyncio.to_thread(self.voice.settings)) + ", sir."
+                text_out = "I'm currently speaking as " + describe(await asyncio.to_thread(self.voice.settings)) + "."
             elif r.voice == "check":
                 text_out, speak = self.voice.check_text(), False
             elif r.voice == "test":
                 text_out = ("Testing, sir. This is how I sound at the moment." if vchan is not None else
-                            "Join a voice channel and ask me again, sir, and I'll say something so you can hear me.")
+                            "Join a voice channel and ask me again, and I'll say something so you can hear me.")
             elif r.voice:                         # set:<name>, faster, slower, deeper, higher, reset
                 from app.voice import describe
                 st = await asyncio.to_thread(self.voice.change, r.voice)
                 text_out = ("Voice reset to " if r.voice == "reset" else "Very good, sir. Now speaking as ") + describe(st) + "."
             if r.action:
                 done = await self.run_action(r.action, str(message.author.id))
-                text_out = f"{text_out} {done[len('Done, sir. '):] if done.startswith('Done, sir. ') and text_out else done}".strip() if text_out else done
+                text_out = f"{text_out} {done[len('Done. '):] if done.startswith('Done. ') and text_out else done}".strip() if text_out else done
             if r.confirm:
                 token = secrets.token_hex(4)
                 self._pending[token] = (r.confirm, time.monotonic() + CONFIRM_S, message.channel.id)
@@ -696,14 +696,14 @@ def make_head_bot(cfg: HeadSettings, trade_log: tradelog.TradeLog, calendar):
             kind = action[0]
             if kind == "global_pause":
                 await asyncio.to_thread(self.log.set_fleet, "global_pause", action[1])
-                return ("⏸️ Done, sir. The global pause is on: no bot places new orders until you say **resume all**. "
+                return ("⏸️ Done. The global pause is on: no bot places new orders until you say **resume all**. "
                         "Open trades keep their protection." if action[1] == "on" else
-                        "▶️ Done, sir. The global pause is off, and the bots are trading again.")
+                        "▶️ Done. The global pause is off, and the bots are trading again.")
             if kind == "bot_command":
-                return "Done, sir. " + await self.bot_command(action[1], action[2], by)
+                return "Done. " + await self.bot_command(action[1], action[2], by)
             if kind == "flatten_all":
                 return await self.flatten_all(by)
-            return "I'm not sure how to do that, sir."
+            return "I'm not sure how to do that."
 
         async def on_interaction(self, interaction: discord.Interaction) -> None:
             cid = (interaction.data or {}).get("custom_id", "") if interaction.type == discord.InteractionType.component else ""
@@ -719,12 +719,12 @@ def make_head_bot(cfg: HeadSettings, trade_log: tradelog.TradeLog, calendar):
             except Exception:  # noqa: BLE001
                 pass
             if got is None or cid.startswith("uri:cancel:"):
-                await interaction.response.send_message("Cancelled, sir. Nothing was changed." if got else
-                                                        "That confirmation has expired, sir.")
+                await interaction.response.send_message("Cancelled. Nothing was changed." if got else
+                                                        "That confirmation has expired.")
                 return
             action, expires, _ = got
             if time.monotonic() > expires:
-                await interaction.response.send_message("That confirmation expired, sir. Ask me again if you still want it.")
+                await interaction.response.send_message("That confirmation expired. Ask me again if you still want it.")
                 return
             await interaction.response.defer()
             await interaction.followup.send(await self.run_action(action, str(interaction.user.id)))

@@ -72,7 +72,7 @@ def describe(st: dict) -> str:
 
 
 def voices_text() -> str:
-    return ("Here are the voices I can use, sir. Say **use the <name> voice** to switch:\n"
+    return ("Here are the voices I can use. Say **use the <name> voice** to switch:\n"
             + "\n".join(f"• **{n.capitalize()}**: {d}" for n, (_, d) in VOICES.items())
             + "\nYou can also say **speak faster / slower**, **deeper / higher voice**, or **reset your voice**.")
 IDLE_S = 600
@@ -107,7 +107,7 @@ def speech_text(text: str) -> str:
     t = re.sub(r"\s{2,}", " ", t).strip(" .,;")
     if len(t) > MAX_CHARS:
         cut = t[:MAX_CHARS].rsplit(". ", 1)[0]
-        t = cut + ". The rest is in the chat, sir"
+        t = cut + ". The rest is in the chat"
     return t + "." if t and t[-1] not in ".!?" else t
 
 
@@ -198,10 +198,10 @@ class Voice:
     def check_text(self) -> str:
         st = self.encryption_state()
         if not st["connected"]:
-            return "I'm not connected to a voice channel right now, sir. Join one and say **join voice**, then ask me again."
+            return "I'm not connected to a voice channel right now. Join one and say **join voice**, then ask me again."
         enc = ("not used on this channel" if st["dave_version"] == 0 else
                "ready" if st["ready"] else "**not ready**: listeners won't hear me until it is")
-        return (f"Voice check, sir: connected to **{st['channel']}** · Discord voice encryption (protocol v{st['dave_version']}): {enc}"
+        return (f"Voice check: connected to **{st['channel']}** · Discord voice encryption (protocol v{st['dave_version']}): {enc}"
                 + f" · last reply sent {self.last_packets} audio packets.")
 
     def stop(self) -> bool:
