@@ -109,16 +109,28 @@ class Answers(unittest.TestCase):
     def test_hi_how_are_we_doing_is_one_message(self):
         ctx = Ctx(numbers={"swing": {"days": {"2026-11-30": {"closed": 2, "day_pnl": 140.0}}, "open": 1}})
         r = ask.answer(ask.parse("Hi, how are we doing today"), ctx)
-        self.assertTrue(r.text.startswith("Good morning, sir. Here's where things stand.\nThe market is open."))
+        self.assertIn("Here's where things stand.\nThe market is open.", r.text)
+        self.assertTrue(any(r.text.startswith(g) for g in ask.GREET["morning"] + ask.GREET["plain"]))
         self.assertIn("The bots have closed 2 trades today, +$140.00 in all.", r.text)
         self.assertIn("**Swing** is long QQQ. Today: 2 closed trades, +$140.00. 1 position open.", r.text)
         self.assertIn("Nothing needs your attention.", r.text)
 
     def test_greetings_alone(self):
-        self.assertEqual(ask.answer(ask.parse("howdy"), Ctx()).text, "Howdy, sir. How can I help? Ask me how we're doing today, or say **help**.")
-        self.assertIn("Greetings, sir.", ask.answer(ask.parse("greetings Uri"), Ctx()).text)
-        self.assertIn("All systems running, sir.", ask.answer(ask.parse("whatsup"), Ctx()).text)
+        for q, kind in (("howdy", "howdy"), ("greetings Uri", "greetings"), ("whatsup", "whatsup"), ("yo uri", "yo"), ("good evening", "evening")):
+            for _ in range(20):
+                text = ask.answer(ask.parse(q), Ctx()).text
+                self.assertTrue(any(text.startswith(g) for g in ask.GREET[kind]), (q, text))
+                self.assertTrue(any(text.endswith(f) for f in ask.FOLLOW), text)
         self.assertEqual(ask.answer(ask.parse("thanks!"), Ctx()).text, "You're very welcome, sir.")
+
+    def test_greetings_vary_and_fit_the_time(self):
+        seen = {ask.greeting(datetime(2026, 11, 30, 9, 0, tzinfo=NY), "hi") for _ in range(200)}
+        self.assertGreater(len(seen), 3)
+        self.assertTrue(seen <= set(ask.GREET["morning"]) | set(ask.GREET["plain"]))
+        late = {ask.greeting(datetime(2026, 11, 30, 23, 30, tzinfo=NY), "hey") for _ in range(50)}
+        self.assertTrue(late <= set(ask.GREET["late"]))
+        first = lambda xs: xs[0]
+        self.assertEqual(ask.greeting(datetime(2026, 11, 30, 14, 0, tzinfo=NY), "hi", pick=first), "Good afternoon, sir.")
 
     def test_unknown_without_claude(self):
         self.assertEqual(ask.answer(ask.parse("what's the meaning of life"), Ctx()).text, ask.UNKNOWN)
@@ -150,7 +162,7 @@ class Answers(unittest.TestCase):
         self.assertIn("**Swing** is long QQQ.", r.text)
         self.assertIn("Recent trades:", r.text); self.assertIn("**+$52.00**", r.text)
         self.assertNotIn("Recent trades", ask.answer(ask.parse("how's swing"), Ctx(records={"swing": [rec]})).text)
-        self.assertIn("Good afternoon, sir. Please confirm: **flatten all**",
+        self.assertIn("Please confirm: **flatten all**",
                       ask.answer(ask.parse("hey uri, flatten everything"), Ctx(now=datetime(2026, 11, 30, 14, 0, tzinfo=NY))).text)
 
     def test_week_summary(self):
@@ -158,14 +170,14 @@ class Answers(unittest.TestCase):
                   records={"swing": [{"day": "2026-11-30", "model_pnl": 25.0}],
                            "bumi": [{"day": "2026-11-30", "plan_orders": 0, "vix": 22.4, "calm": False}]})
         r = ask.answer(ask.parse("hey, how's this week going so far?"), ctx)
-        self.assertTrue(r.text.startswith("Good morning, sir. Here's where things stand.\nThis week so far (Mon Nov 30 to today"))
+        self.assertIn("Here's where things stand.\nThis week so far (Mon Nov 30 to today", r.text)
         self.assertIn("2 closed trades, **+$40.00** on paper.", r.text)
         self.assertIn("• **Swing**: 2 closed trades, 1 won, **+$40.00** (model +$25.00).", r.text)
         self.assertIn("• **Bumi**: no trades. Plans made on 1 day, all with no orders so far; latest VIX 22.4, market not calm.", r.text)
 
     def test_greeting_with_a_command(self):
         r = ask.answer(ask.parse("Hello my boy, please pause Bumi right now"), Ctx(now=datetime(2026, 11, 30, 14, 0, tzinfo=NY)))
-        self.assertEqual(r.text, "Good afternoon, sir.")
+        self.assertTrue(r.text in ask.GREET["afternoon"] + ask.GREET["plain"], r.text)
         self.assertEqual(r.action, ("bot_command", "pause:bumi", "bumi"))
 
     def test_commands(self):

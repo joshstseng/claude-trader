@@ -143,16 +143,49 @@ def parse(text: str) -> Asked:
     return a
 
 
-def greeting(now: datetime, text: str) -> str:
+GREET = {
+    "howdy": ["Howdy, sir.", "Howdy yourself, sir.", "Howdy, sir. Saddled up and ready.", "Well, howdy, sir."],
+    "whatsup": ["All systems running, sir.", "Not much, sir. Just keeping an eye on the markets.", "Quiet on my end, sir. The bots are behaving.",
+                "Just minding the fleet, sir.", "Nothing I can't handle, sir.", "Watching the tape, sir. As always."],
+    "greetings": ["Greetings, sir.", "Greetings, sir. Always a pleasure.", "Salutations, sir.", "Greetings, sir. Good to hear from you."],
+    "yo": ["Present and accounted for, sir.", "Right here, sir.", "Yo, sir. I'm listening.", "Reporting for duty, sir."],
+    "plain": ["Hello, sir.", "At your service, sir.", "Hello again, sir.", "Welcome back, sir.", "Good to hear from you, sir.",
+              "Ready when you are, sir.", "Always a pleasure, sir."],
+    "morning": ["Good morning, sir.", "Good morning, sir. I trust you slept well.", "Morning, sir. Coffee first, or the markets?",
+                "Good morning, sir. The bots are up and ready."],
+    "afternoon": ["Good afternoon, sir.", "Good afternoon, sir. I hope the day's treating you well.", "Afternoon, sir."],
+    "evening": ["Good evening, sir.", "Good evening, sir. Winding down?", "Evening, sir. The markets have gone quiet."],
+    "late": ["Burning the midnight oil, sir?", "Up late, sir. I'm here.", "Still awake, sir? I'm at your service."],
+}
+FOLLOW = ["How can I help?", "What can I do for you?", "What would you like to know?", "Shall I give you the rundown?",
+          "Ask me how we're doing today, or say **help**.", "What's on your mind?"]
+
+
+def greeting(now: datetime, text: str, pick=None) -> str:
+    """A greeting that matches what was said and the time of day, varied so it doesn't feel canned."""
+    import random
+    pick = pick or random.choice
     h = now.hour
     if re.search(r"howdy", text):
-        return "Howdy, sir."
-    if re.search(r"what'?s\s*up|wassup|\bsup\b", text):
-        return "All systems running, sir."
-    if re.search(r"greetings", text):
-        return "Greetings, sir."
-    part = "morning" if h < 12 else "afternoon" if h < 17 else "evening"
-    return f"Good {part}, sir."
+        kind = "howdy"
+    elif re.search(r"what'?s\s*up|wassup|\bsup\b", text):
+        kind = "whatsup"
+    elif re.search(r"greetings|salutations", text):
+        kind = "greetings"
+    elif re.search(r"\byo\b", text):
+        kind = "yo"
+    elif re.search(r"good\s+morning|\bmorning\b", text):
+        kind = "morning"
+    elif re.search(r"good\s+afternoon", text):
+        kind = "afternoon"
+    elif re.search(r"good\s+evening|\bevening\b", text):
+        kind = "evening"
+    elif h >= 23 or h < 5:
+        kind = "late"
+    else:
+        part = "morning" if h < 12 else "afternoon" if h < 17 else "evening"
+        kind = pick([part, part, "plain"])        # mostly time of day, sometimes a plain hello
+    return pick(GREET[kind])
 
 
 def usd(x: float) -> str:
@@ -442,11 +475,12 @@ def answer(a: Asked, ctx) -> Reply:
     opener = greeting(ctx.now, a.text) if a.greet else ""
     if not parts:
         if a.greet and a.thanks:
-            return Reply(f"{opener} Always a pleasure. Just say the word if you need anything.")
+            return Reply(f"{opener} You're very welcome. Just say the word if you need anything.")
         if a.thanks:
             return Reply("You're very welcome, sir.")
         if a.greet:
-            return Reply(f"{opener} How can I help? Ask me how we're doing today, or say **help**.")
+            import random
+            return Reply(f"{opener} {random.choice(FOLLOW)}")
         return Reply(UNKNOWN)
     if opener:
         lead = "Here's where things stand." if any(i in ("today", "week", "status", "bot") for i in a.intents) else ""
