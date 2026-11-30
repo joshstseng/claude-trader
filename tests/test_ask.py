@@ -55,6 +55,12 @@ class Parse(unittest.TestCase):
         a = ask.parse("rundown of swing")
         self.assertEqual((a.intents, a.bot), (["bot"], "swing"))
 
+    def test_week_questions(self):
+        for q in ("how's this week going so far", "rundown of the week", "how are we doing this week", "give me the weekly rundown"):
+            self.assertEqual(ask.parse(q).intents, ["week"], q)
+        self.assertEqual(ask.parse("pnl this week").intents, ["pnl"])
+        self.assertEqual(ask.parse("weekly check").intents, ["weekly"])
+
     def test_periods_and_others(self):
         self.assertEqual(ask.parse("pnl this week").period, "week")
         self.assertEqual(ask.parse("how much have we made all time").period, "all")
@@ -146,6 +152,16 @@ class Answers(unittest.TestCase):
         self.assertNotIn("Recent trades", ask.answer(ask.parse("how's swing"), Ctx(records={"swing": [rec]})).text)
         self.assertIn("Good afternoon, sir. Please confirm: **flatten all**",
                       ask.answer(ask.parse("hey uri, flatten everything"), Ctx(now=datetime(2026, 11, 30, 14, 0, tzinfo=NY))).text)
+
+    def test_week_summary(self):
+        ctx = Ctx(numbers={"swing": {"days": {"2026-11-30": {"closed": 2, "wins": 1, "day_pnl": 40.0}, "2026-11-25": {"closed": 1, "wins": 1, "day_pnl": 11.07}}}},
+                  records={"swing": [{"day": "2026-11-30", "model_pnl": 25.0}],
+                           "bumi": [{"day": "2026-11-30", "plan_orders": 0, "vix": 22.4, "calm": False}]})
+        r = ask.answer(ask.parse("hey, how's this week going so far?"), ctx)
+        self.assertTrue(r.text.startswith("Good morning, sir. Here's where things stand.\nThis week so far (Mon Nov 30 to today"))
+        self.assertIn("2 closed trades, **+$40.00** on paper.", r.text)
+        self.assertIn("• **Swing**: 2 closed trades, 1 won, **+$40.00** (model +$25.00).", r.text)
+        self.assertIn("• **Bumi**: no trades. Plans made on 1 day, all with no orders so far; latest VIX 22.4, market not calm.", r.text)
 
     def test_greeting_with_a_command(self):
         r = ask.answer(ask.parse("Hello my boy, please pause Bumi right now"), Ctx(now=datetime(2026, 11, 30, 14, 0, tzinfo=NY)))

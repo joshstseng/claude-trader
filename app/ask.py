@@ -22,12 +22,13 @@ INTENTS = [  # order matters only for the reply's layout
     ("today", r"\b(how\s+(are|r)\s+(my\s+bots|the\s+bots|we|things|you\s+guys)\s+doing|how'?s\s+(it\s+going|it\s+goin|the\s+day|today|everything)|"
               r"how\s+are\s+we\s+doing|summary|recap|what'?s\s+(going\s+on|happening|new|the\s+latest)|catch\s+me\s+up|update\s+me|today|"
               r"scoop|rundown|run\s+down|sit\s*rep|brief\s+me|fill\s+me\s+in|the\s+latest)\b"),
+    ("week", r"\b((this|the)\s+week|week\s+so\s+far|so\s+far\s+this\s+week|weekly\s+(run\s*down|summary|recap)|week'?s\s+(run\s*down|summary|recap))\b"),
     ("status", r"\b(status|everything\s+(ok(ay)?|alright|all\s+right|fine|good)|all\s+good|health|anyone\s+down|"
                r"(are\s+)?the\s+bots\s+(running|ok(ay)?|alright|all\s+right|fine|good|alive|up)|(ok(ay)?|alright|all\s+right|fine)\s+with\s+the\s+bots)\b"),
     ("pnl", r"(\bp\s*&\s*l\b|\bpnl\b|\bprofit|\bhow\s+much\s+(did|have)\s+we\s+(made|make|lost|lose)|\bmoney\s+(today|this\s+week)|\bearn)"),
     ("trades", r"\b(recent\s+trades|last\s+trades?|latest\s+trades?|trade\s+history|what\s+trades)\b"),
     ("journal", r"\b(journal|spreadsheet|export|csv)\b"),
-    ("weekly", r"\b(weekly|go[\s-]?live|scorecard|progress|gate)\b"),
+    ("weekly", r"\b(weekly(?!\s+(run\s*down|summary|recap))|go[\s-]?live|scorecard|progress|gate)\b"),
     ("bumi_why", r"\b(why\s+(is|isn'?t|hasn'?t|has|did|didn'?t)?\s*(n'?t)?\s*bumi\b.*\b(trad|buy)|bumi'?s?\s+plan|plan\s+for\s+bumi)"),
     ("errors", r"\b(errors?|anything\s+wrong|what'?s\s+wrong|problems?|issues?|broken|fail(ed|ing|ure)?|warnings?)\b"),
     ("versions", r"\b(versions?|deploy(ed|ment)?|which\s+code|commit)\b"),
@@ -82,6 +83,11 @@ def parse(text: str) -> Asked:
     a.bot = {"orbi": "orb"}.get(names[0], names[0]) if names else None
     if a.bot and not a.command and BOT_TALK.search(t) and "bumi_why" not in a.intents:
         a.intents.append("bot")
+    if "week" in a.intents:
+        if any(i in a.intents for i in ("pnl", "weekly", "trades", "journal")):
+            a.intents.remove("week")                # "P&L this week" / "weekly check" already cover it
+        elif "today" in a.intents:
+            a.intents.remove("today")               # "rundown of the week" is the week, not today
     if "today" in a.intents and a.bot and not a.command:
         a.intents.remove("today")                   # "what is Bumi doing today" / "a rundown of Bumi" is about Bumi
         if "bot" not in a.intents:
@@ -189,6 +195,44 @@ def today_summary(ctx) -> str:
     return "\n".join(lines)
 
 
+def week_summary(ctx, bot: str | None = None) -> str:
+    """The week so far (Monday through today): trades and P&L per bot, Bumi's plans, go-live progress, anything to look at."""
+    monday = ctx.now.date() - timedelta(days=ctx.now.weekday())
+    start = monday.isoformat()
+    bots = [bot] if bot in TRADING else list(TRADING)
+    lines, total_n, total_pnl = [], 0, 0.0
+    for b in bots:
+        days = {k: d for k, d in (_numbers(ctx, b).get("days") or {}).items() if k >= start}
+        n = sum(d.get("closed", 0) for d in days.values())
+        wins = sum(d.get("wins", 0) for d in days.values())
+        pnl = sum(d.get("day_pnl", 0.0) for d in days.values())
+        total_n, total_pnl = total_n + n, total_pnl + pnl
+        recs = [r for r in ctx.records(b) if r["day"] >= start]
+        if n:
+            line = f"• **{BOTS[b]}**: {n} closed trade{'' if n == 1 else 's'}, {wins} won, **{usd(pnl)}**"
+            if b == "swing" and recs:
+                line += f" (model {usd(sum(r.get('model_pnl') or 0 for r in recs))})"
+            lines.append(line + ".")
+        elif b == "bumi" and recs:
+            last = recs[-1]
+            lines.append(f"• **Bumi**: no trades. Plans made on {len(recs)} day{'' if len(recs) == 1 else 's'}, all with no orders so far; "
+                         f"latest VIX {last['vix']:.1f}, market {'calm' if last.get('calm') else 'not calm'}." if not any(r.get("plan_orders") for r in recs)
+                         else f"• **Bumi**: no closed trades yet; it has planned orders this week (see #setups).")
+        else:
+            lines.append(f"• **{BOTS[b]}**: no closed trades this week.")
+    days_in = sum(1 for i in range(ctx.now.weekday() + 1) if ctx.cal.session(monday + timedelta(days=i)) is not None) if hasattr(ctx, "cal") else None
+    span = f"{monday:%a %b %-d} to today" + (f", {days_in} market day{'' if days_in == 1 else 's'}" if days_in else "")
+    lead = (f"This week so far ({span}): {total_n} closed trade{'' if total_n == 1 else 's'}, **{usd(total_pnl)}** on paper." if total_n else
+            f"This week so far ({span}): no closed trades yet.")
+    out = [lead] + lines
+    weekly = ctx.weekly() if bot is None else None
+    if weekly:
+        out += [l.strip() for l in weekly.splitlines() if "Go-live:" in l]
+    flags = health_flags(ctx)
+    out.append("Nothing needs your attention." if not flags else "Worth a look: " + "; ".join(flags) + ".")
+    return "\n".join(out)
+
+
 def health_flags(ctx) -> list[str]:
     out = []
     if ctx.global_pause:
@@ -268,7 +312,8 @@ def bumi_why(ctx) -> str:
 
 
 HELP = ("Here is what I can answer straight away, sir:\n"
-        "• **How are we doing today?** A summary of the day so far\n"
+        "• **How are we doing today?** or **what's the rundown?** A summary of the day so far\n"
+        "• **How's this week going?** The week so far\n"
         "• **Status**, or **how's Swing / what is Bumi doing?**\n"
         "• **P&L** today, this week, or all-time\n"
         "• **Recent trades**, or **journal** for the spreadsheets\n"
@@ -313,6 +358,8 @@ def answer(a: Asked, ctx) -> Reply:
             parts.append(HELP)
         elif i == "today":
             parts.append(today_summary(ctx))
+        elif i == "week":
+            parts.append(week_summary(ctx, a.bot))
         elif i == "status":
             parts.append("\n".join(f"• {bot_status(ctx, b)}" for b in (*TRADING, "orb") if _beat(ctx, b))
                          + ("\n" + "Worth a look: " + "; ".join(health_flags(ctx)) + "." if health_flags(ctx) else "\nAll systems normal."))
@@ -355,7 +402,7 @@ def answer(a: Asked, ctx) -> Reply:
             return Reply(f"{opener} How can I help? Ask me how we're doing today, or say **help**.")
         return Reply(UNKNOWN)
     if opener:
-        lead = "Here's where things stand." if any(i in ("today", "status", "bot") for i in a.intents) else ""
+        lead = "Here's where things stand." if any(i in ("today", "week", "status", "bot") for i in a.intents) else ""
         parts[0] = f"{opener} {lead}\n{parts[0]}" if lead else f"{opener}\n{parts[0]}"
     text = "\n\n".join(parts)
     if a.thanks:
