@@ -66,6 +66,7 @@ class HeadSettings:
     channel_system: int
     channel_daily_summary: int
     channel_live_trades: int | None = None    # optional: the "no live trades" message
+    channel_uri: int | None = None            # optional: #uri, where Uri answers the owner without an @mention
 
 
 def head_settings() -> HeadSettings:
@@ -80,7 +81,9 @@ def head_settings() -> HeadSettings:
                         channel_system=settings._require_int("DISCORD_CHANNEL_SYSTEM"),
                         channel_daily_summary=settings._require_int("DISCORD_CHANNEL_DAILY_SUMMARY"),
                         channel_live_trades=(settings._require_int("DISCORD_CHANNEL_LIVE_TRADES")
-                                             if os.environ.get("DISCORD_CHANNEL_LIVE_TRADES", "").strip() else None))
+                                             if os.environ.get("DISCORD_CHANNEL_LIVE_TRADES", "").strip() else None),
+                        channel_uri=(settings._require_int("DISCORD_CHANNEL_URI")
+                                     if os.environ.get("DISCORD_CHANNEL_URI", "").strip() else None))
 
 
 # ------------------------------------------------------------------------ helpers
@@ -585,7 +588,10 @@ def make_head_bot(cfg: HeadSettings, trade_log: tradelog.TradeLog, calendar):
 
     class _HeadBot(discord.Client):
         def __init__(self):
-            super().__init__(intents=discord.Intents.default())
+            intents = discord.Intents.default()
+            if cfg.channel_uri:                   # reading #uri without an @mention needs Message Content (Developer Portal)
+                intents.message_content = True
+            super().__init__(intents=intents)
             self.cfg, self.log, self.calendar = cfg, trade_log, calendar
             self.tree = app_commands.CommandTree(self)
             self.ready = asyncio.Event()
@@ -606,7 +612,8 @@ def make_head_bot(cfg: HeadSettings, trade_log: tradelog.TradeLog, calendar):
         async def on_message(self, message: discord.Message) -> None:
             if message.author.bot or self.user is None:
                 return
-            if not (message.guild is None or self.user in message.mentions):
+            in_uri = cfg.channel_uri is not None and message.channel.id == cfg.channel_uri
+            if not (message.guild is None or in_uri or self.user in message.mentions):
                 return
             if message.author.id != cfg.owner_id:
                 await message.reply("I'm sorry, I only take requests from my owner.", mention_author=False)
