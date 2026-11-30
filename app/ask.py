@@ -1,0 +1,363 @@
+"""Ask Uri, stage 1: plain-language questions by DM or @mention, answered for free from Uri's own data when the message
+matches something Uri knows. Anything else would go to Claude (not switched on yet: no API key), so for now Uri says it
+can only handle the basics.
+
+parse(text) -> what was asked; answer(asked, ctx) -> a Reply (text, plus any command for Uri to run, a confirmation to
+ask for, or the journal to attach). Uri speaks to the owner professionally and addresses them as "sir".
+"""
+from __future__ import annotations
+
+import json
+import re
+from dataclasses import dataclass, field
+from datetime import date, datetime, timedelta
+
+BOTS = {"swing": "Swing", "bumi": "Bumi", "orbi": "Orbi", "orb": "Orbi", "uri": "Uri"}
+TRADING = ("swing", "bumi")          # Orbi is being retired, so it stays out of summaries
+
+GREETING = r"\b(hi|hello|hey|heya|howdy|hiya|yo|sup|whats\s*up|what'?s\s*up|wassup|greetings|good\s+(morning|afternoon|evening|day)|morning|evening)\b"
+THANKS = r"\b(thanks|thank\s*you|thx|ty|cheers|appreciate\s+it|much\s+obliged)\b"
+INTENTS = [  # order matters only for the reply's layout
+    ("help", r"\b(help|what\s+can\s+you\s+do|commands|what\s+do\s+you\s+know)\b"),
+    ("today", r"\b(how\s+(are|r)\s+(my\s+bots|the\s+bots|we|things|you\s+guys)\s+doing|how'?s\s+(it\s+going|it\s+goin|the\s+day|today|everything)|"
+              r"how\s+are\s+we\s+doing|summary|recap|what'?s\s+(going\s+on|happening|new|the\s+latest)|catch\s+me\s+up|update\s+me|today|"
+              r"scoop|rundown|run\s+down|sit\s*rep|brief\s+me|fill\s+me\s+in|the\s+latest)\b"),
+    ("status", r"\b(status|everything\s+(ok(ay)?|alright|all\s+right|fine|good)|all\s+good|health|anyone\s+down|"
+               r"(are\s+)?the\s+bots\s+(running|ok(ay)?|alright|all\s+right|fine|good|alive|up)|(ok(ay)?|alright|all\s+right|fine)\s+with\s+the\s+bots)\b"),
+    ("pnl", r"(\bp\s*&\s*l\b|\bpnl\b|\bprofit|\bhow\s+much\s+(did|have)\s+we\s+(made|make|lost|lose)|\bmoney\s+(today|this\s+week)|\bearn)"),
+    ("trades", r"\b(recent\s+trades|last\s+trades?|latest\s+trades?|trade\s+history|what\s+trades)\b"),
+    ("journal", r"\b(journal|spreadsheet|export|csv)\b"),
+    ("weekly", r"\b(weekly|go[\s-]?live|scorecard|progress|gate)\b"),
+    ("bumi_why", r"\b(why\s+(is|isn'?t|hasn'?t|has|did|didn'?t)?\s*(n'?t)?\s*bumi\b.*\b(trad|buy)|bumi'?s?\s+plan|plan\s+for\s+bumi)"),
+    ("errors", r"\b(errors?|anything\s+wrong|what'?s\s+wrong|problems?|issues?|broken|fail(ed|ing|ure)?|warnings?)\b"),
+    ("versions", r"\b(versions?|deploy(ed|ment)?|which\s+code|commit)\b"),
+]
+TARGET = r"(bumi|swing|orbi|all|everything|every\s+bot|the\s+bots|the\s+fleet|fleet)"
+COMMAND = re.compile(rf"\b(pause|resume|unpause|flatten|stop|halt|freeze|start|restart)\s+{TARGET}\b")
+PASSIVE = re.compile(r"\b(?P<t>bumi|swing|orbi|all|everything|every\s+bot|the\s+bots|the\s+fleet|fleet)\s+"
+                     r"(?:needs\s+to|has\s+to|ought\s+to|is\s+going\s+to|should|must|can)\s+(?:be|get)\s+"
+                     r"(?P<v>paused|resumed|unpaused|flattened|stopped)\b")
+VERB = {"pause": "pause", "stop": "pause", "halt": "pause", "freeze": "pause", "paused": "pause", "stopped": "pause",
+        "resume": "resume", "unpause": "resume", "start": "resume", "restart": "resume", "resumed": "resume", "unpaused": "resume",
+        "flatten": "flatten", "flattened": "flatten"}
+BOT_TALK = re.compile(r"\b(swing|bumi|orbi)\b.*\b(doing|status|up\s+to|in\s+a\s+trade|position|trading|holding|now|today|ok|okay)\b|"
+                      r"\b(how'?s|how\s+is|what'?s|what\s+is|is)\s+(swing|bumi|orbi)\b")
+
+
+@dataclass
+class Asked:
+    text: str
+    greet: bool = False
+    thanks: bool = False
+    intents: list[str] = field(default_factory=list)
+    bot: str | None = None
+    command: tuple[str, str] | None = None          # (verb, target)
+    period: str = "today"
+    rundown: bool = False
+
+
+@dataclass
+class Reply:
+    text: str
+    action: tuple | None = None                     # ("bot_command", command, bot) or ("global_pause", "on"/"off")
+    confirm: tuple | None = None                    # an action that needs the owner's confirmation first
+    journal: bytes | None = None
+
+
+def parse(text: str) -> Asked:
+    t = re.sub(r"<@!?\d+>", " ", text).lower().replace("’", "'")
+    t = re.sub(r"\s+", " ", t).strip()
+    a = Asked(text=t, greet=bool(re.search(GREETING, t)), thanks=bool(re.search(THANKS, t)))
+    m = COMMAND.search(t)
+    if m and not re.search(rf"\b(why|what|how|when)\b[^.?!]*\b{m.group(1)}", t):
+        a.command = (VERB[m.group(1)], m.group(2))
+    else:
+        p = PASSIVE.search(t)
+        if p and not re.match(r"^\s*(why|what|how|when)\b", t):
+            a.command = (VERB[p.group("v")], p.group("t"))
+    for name, rx in INTENTS:
+        if re.search(rx, t):
+            a.intents.append(name)
+    names = [n for n in ("swing", "bumi", "orbi") if re.search(rf"\b{n}\b", t)]
+    a.bot = {"orbi": "orb"}.get(names[0], names[0]) if names else None
+    if a.bot and not a.command and BOT_TALK.search(t) and "bumi_why" not in a.intents:
+        a.intents.append("bot")
+    if "today" in a.intents and a.bot and not a.command:
+        a.intents.remove("today")                   # "what is Bumi doing today" / "a rundown of Bumi" is about Bumi
+        if "bot" not in a.intents:
+            a.intents.append("bot")
+    a.rundown = bool(re.search(r"\b(run\s*down|summary|recap|scoop|sit\s*rep|brief\s+me|fill\s+me\s+in|catch\s+me\s+up)\b", t))
+    if re.search(r"\b(this|the)\s+week\b|\bweekly\b", t):
+        a.period = "week"
+    elif re.search(r"\b(all[\s-]?time|total|overall|ever|so\s+far)\b", t):
+        a.period = "all"
+    return a
+
+
+def greeting(now: datetime, text: str) -> str:
+    h = now.hour
+    if re.search(r"howdy", text):
+        return "Howdy, sir."
+    if re.search(r"what'?s\s*up|wassup|\bsup\b", text):
+        return "All systems running, sir."
+    if re.search(r"greetings", text):
+        return "Greetings, sir."
+    part = "morning" if h < 12 else "afternoon" if h < 17 else "evening"
+    return f"Good {part}, sir."
+
+
+def usd(x: float) -> str:
+    return f"{'+' if x >= 0 else '−'}${abs(x):,.2f}"
+
+
+# ---- answers; ctx supplies the data (see head.AskContext)
+
+def _numbers(ctx, bot: str) -> dict:
+    try:
+        return json.loads(ctx.log.fleet(f"numbers:{bot}") or "{}")
+    except ValueError:
+        return {}
+
+
+def _beat(ctx, bot: str):
+    return next((r for r in ctx.beats if r["bot"] == bot), None)
+
+
+def _line(ctx, bot: str) -> str:
+    b = _beat(ctx, bot)
+    if b is None:
+        return "no heartbeat yet"
+    status = (b["status"] or "").splitlines()[0] if b["status"] else ""
+    alive = ctx.age(b) <= ctx.stale_s
+    return (status or b["note"] or "running") if alive else f"silent for {int(ctx.age(b) // 60)} minutes"
+
+
+def plain(bot: str, line: str, n: dict) -> str:
+    """Turn a bot's status line into a sentence."""
+    if bot == "swing":
+        if "off today" in line:
+            return "Swing is off today (shortened session)."
+        if "waiting for the session" in line or "before the open" in line:
+            return "Swing is waiting for the session to start."
+        m = re.search(r"Swing v1\.1 (long|short|flat)", line)
+        if m:
+            what = {"long": "is long QQQ", "short": "is short QQQ", "flat": "is flat and watching for a breakout"}[m.group(1)]
+            extra = " It has stopped trading for today." if "stopped for today" in line else \
+                    " Its live bars are down, so new trades are on hold." if "no live bars" in line else ""
+            return f"Swing {what}.{extra}"
+    if bot == "bumi":
+        m = re.search(r"last plan (\d{4}-\d{2}-\d{2}) · VIX ([\d.]+) · (calm|not calm) · (\d+) orders?", line)
+        if m:
+            held = "holding " + (f"{n['open']} position{'' if n['open'] == 1 else 's'}" if n.get("open") else "nothing (cash)")
+            day = date.fromisoformat(m.group(1)).strftime("%a %b %-d")
+            orders = int(m.group(4))
+            plan = f"{orders} order{'' if orders == 1 else 's'} for the next open" if orders else "no orders"
+            return f"Bumi is {held}. Its last plan ({day}) has {plan}; VIX {float(m.group(2)):.1f}, market {m.group(3)}."
+        if "no plan yet" in line:
+            return "Bumi hasn't made a plan yet."
+    return line[:1].upper() + line[1:] + ("" if line.endswith(".") else ".")
+
+
+def bot_status(ctx, bot: str) -> str:
+    name = BOTS.get(bot, bot.capitalize())
+    n = _numbers(ctx, bot)
+    d = (n.get("days") or {}).get(ctx.today, {})
+    sentence = plain(bot, _line(ctx, bot), n)
+    parts = [f"**{name}**{sentence[len(name):]}" if sentence.startswith(name + " ") else f"**{name}**: {sentence}"]
+    if bot in TRADING:
+        if d.get("closed"):
+            parts.append(f"Today: {d['closed']} closed trade{'' if d['closed'] == 1 else 's'}, {usd(d.get('day_pnl', 0))}.")
+        else:
+            parts.append("No closed trades today.")
+        if n.get("open") and bot != "bumi":
+            parts.append(f"{n['open']} position{'' if n['open'] == 1 else 's'} open.")
+    return " ".join(parts)
+
+
+def today_summary(ctx) -> str:
+    s = ctx.session
+    market = ("The market is closed today." if s is None else
+              "The market hasn't opened yet." if ctx.now < s.at(s.open) else
+              "The market is open." if ctx.now < s.at(s.close) else "The market has closed for the day.")
+    trades = sum((_numbers(ctx, b).get("days") or {}).get(ctx.today, {}).get("closed", 0) for b in TRADING)
+    pnl = sum((_numbers(ctx, b).get("days") or {}).get(ctx.today, {}).get("day_pnl", 0.0) for b in TRADING)
+    lead = (f"The bots have closed {trades} trade{'' if trades == 1 else 's'} today, {usd(pnl)} in all." if trades else
+            "No closed trades so far today.")
+    lines = [f"{market} {lead}"] + [f"• {bot_status(ctx, b)}" for b in TRADING]
+    flags = health_flags(ctx)
+    lines.append("Nothing needs your attention." if not flags else "Worth a look: " + "; ".join(flags) + ".")
+    return "\n".join(lines)
+
+
+def health_flags(ctx) -> list[str]:
+    out = []
+    if ctx.global_pause:
+        out.append("the global pause is on")
+    for b in TRADING:
+        beat = _beat(ctx, b)
+        if beat is not None and ctx.age(beat) > ctx.stale_s and ctx.watching:
+            out.append(f"{BOTS[b]} has gone quiet")
+    if ctx.behind:
+        out.append(", ".join(BOTS.get(b, b) for b in ctx.behind) + " running older code")
+    n = sum(1 for b in ctx.error_bots for e in ctx.errors(b) if e.get("level") in ("ERROR", "CRITICAL") and e["at"][:10] == ctx.today_utc)
+    if n:
+        out.append(f"{n} error{'' if n == 1 else 's'} logged today (ask me about errors)")
+    return out
+
+
+def pnl_text(ctx, period: str) -> str:
+    rows, total = [], 0.0
+    for b in TRADING:
+        n = _numbers(ctx, b)
+        days = n.get("days") or {}
+        if period == "today":
+            v = days.get(ctx.today, {}).get("day_pnl", 0.0)
+        elif period == "week":
+            start = (ctx.now.date() - timedelta(days=ctx.now.weekday())).isoformat()
+            v = sum(d.get("day_pnl", 0.0) for k, d in days.items() if k >= start)
+        else:
+            v = n.get("all_time", 0.0)
+        total += v
+        rows.append(f"• {BOTS[b]}: {usd(v)}")
+    label = {"today": "today", "week": "this week", "all": "since paper trading began"}[period]
+    return f"Paper P&L {label}: **{usd(total)}**\n" + "\n".join(rows)
+
+
+def errors_text(ctx) -> str:
+    lines, any_ = [], False
+    for b in ctx.error_bots:
+        recent = [e for e in ctx.errors(b) if e["at"] >= ctx.since_24h]
+        if not recent:
+            continue
+        any_ = True
+        errs = sum(e["level"] in ("ERROR", "CRITICAL") for e in recent)
+        lines.append(f"**{BOTS.get(b, b.capitalize())}**: {errs} error{'' if errs == 1 else 's'}, {len(recent) - errs} warning"
+                     f"{'' if len(recent) - errs == 1 else 's'} in the last 24 hours. Latest:")
+        for e in recent[-3:][::-1]:
+            lines.append(f"  `{e['at'][11:16]} UTC` {e['level'].lower()}: {e['msg'][:160]}")
+    flags = [f for f in health_flags(ctx) if "error" not in f]
+    if not any_ and not flags:
+        return "No warnings or errors in the last 24 hours, sir. Everything is running cleanly."
+    head = "Here is what I found:" if any_ else "No warnings or errors in the last 24 hours."
+    return "\n".join([head] + lines + (["Also: " + "; ".join(flags) + "."] if flags else []))
+
+
+def versions_text(ctx) -> str:
+    vs = ctx.versions
+    if not vs:
+        return "No bot has reported its code version yet."
+    rows = [f"• {BOTS.get(b, b.capitalize())}: `{v.get('sha')}`" + (" ⚠️ behind" if b in ctx.behind else "") for b, v in sorted(vs.items())]
+    verdict = ("Every bot is on the latest deploy." if not ctx.behind else
+               "Some bots are behind: their Railway deploy probably failed. Redeploy the newest one in Railway.")
+    return f"{verdict} Latest is `{ctx.latest}`.\n" + "\n".join(rows)
+
+
+def bumi_why(ctx) -> str:
+    recs = ctx.records("bumi")
+    if not recs:
+        return "Bumi hasn't saved a daily plan record yet, sir. Its plans post in #setups about 30 minutes after each close."
+    r = recs[-1]
+    day = date.fromisoformat(r["day"]).strftime("%a %b %-d")
+    if r.get("plan_orders"):
+        return (f"Bumi's latest plan, from {day}'s close, has {r['plan_orders']} order{'' if r['plan_orders'] == 1 else 's'} "
+                "for the next open. The details are in #setups.")
+    calm = "calm" if r.get("calm") else "not calm"
+    return (f"Bumi's latest plan, from {day}'s close, has no orders, sir. VIX was {r['vix']:.1f}, so the market is {calm}: "
+            "its QQQ core needs VIX under 20 and SPY above its 200-day average. Dip buys need an index ETF above its 200-day "
+            "average plus an oversold close, and none qualified. That is Bumi working as designed; it re-checks after every close.")
+
+
+HELP = ("Here is what I can answer straight away, sir:\n"
+        "• **How are we doing today?** A summary of the day so far\n"
+        "• **Status**, or **how's Swing / what is Bumi doing?**\n"
+        "• **P&L** today, this week, or all-time\n"
+        "• **Recent trades**, or **journal** for the spreadsheets\n"
+        "• **Weekly check** and go-live progress\n"
+        "• **Why isn't Bumi trading?**\n"
+        "• **Any errors?** and **versions**\n"
+        "• Commands: **pause / resume Bumi**, **pause / resume all**, **flatten Bumi / all** (I'll ask you to confirm)\n"
+        "Anything else will go to Claude once that's switched on.")
+
+UNKNOWN = ("My apologies, sir. I didn't quite catch that, and my Claude connection isn't switched on yet, so I can only "
+           "handle the basics for now. Say **help** to see what I can do.")
+
+
+def command_reply(verb: str, target: str) -> Reply:
+    allbots = target in ("all", "everything", "every bot", "the bots", "the fleet", "fleet")
+    if verb == "flatten":
+        if allbots:
+            return Reply("Please confirm, sir: **flatten all** closes every bot's positions at market and pauses the whole fleet.",
+                         confirm=("flatten_all",))
+        if target == "bumi":
+            return Reply("Please confirm, sir: **flatten Bumi** sells everything in Bumi's account at market and pauses Bumi. "
+                         "Swing is unaffected.", confirm=("bot_command", "flatten:bumi", "bumi"))
+        return Reply(f"I can only flatten Bumi or all bots by name, sir. For {target.capitalize()}, use **flatten all**, or its own "
+                     "controls (Swing's Close now button appears when its data drops).")
+    on = verb == "pause"
+    if allbots:
+        return Reply("", action=("global_pause", "on" if on else "off"))
+    if target == "bumi":
+        return Reply("", action=("bot_command", f"{'pause' if on else 'resume'}:bumi", "bumi"))
+    return Reply(f"{target.capitalize()} doesn't have a pause of its own, sir. **{'Pause' if on else 'Resume'} all** affects every bot.")
+
+
+def answer(a: Asked, ctx) -> Reply:
+    if a.command:
+        r = command_reply(*a.command)
+        if a.greet:
+            r.text = f"{greeting(ctx.now, a.text)} {r.text.replace('Please confirm, sir:', 'Please confirm:')}".strip()
+        return r
+    parts, journal = [], None
+    for i in a.intents:
+        if i == "help":
+            parts.append(HELP)
+        elif i == "today":
+            parts.append(today_summary(ctx))
+        elif i == "status":
+            parts.append("\n".join(f"• {bot_status(ctx, b)}" for b in (*TRADING, "orb") if _beat(ctx, b))
+                         + ("\n" + "Worth a look: " + "; ".join(health_flags(ctx)) + "." if health_flags(ctx) else "\nAll systems normal."))
+        elif i == "bot" and a.bot:
+            text = bot_status(ctx, a.bot)
+            if a.rundown and a.bot in TRADING and "trades" not in a.intents:
+                from app import journal as J
+                recs = ctx.records(a.bot)
+                section = J.bot_section(a.bot, recs).split("\n")
+                body = [l for l in section[1:] if not l.startswith("-# ") or "older trade" in l]
+                if body:
+                    text += "\n" + "\n".join(body)
+            parts.append(text)
+        elif i == "pnl":
+            parts.append(pnl_text(ctx, a.period))
+        elif i == "trades":
+            from app import journal as J
+            bots = [a.bot] if a.bot in TRADING else list(TRADING)
+            parts.append("\n\n".join(J.bot_section(b, ctx.records(b)) for b in bots))
+        elif i == "journal":
+            from app import journal as J
+            data, text = J.build(ctx.daily_pairs(), a.bot if a.bot in TRADING else None, None, bots=TRADING)
+            parts.append(text + "\n-# Spreadsheets attached.")
+            journal = data or None
+        elif i == "weekly":
+            parts.append(ctx.weekly() or "There's no weekly data yet, sir.")
+        elif i == "bumi_why":
+            parts.append(bumi_why(ctx))
+        elif i == "errors":
+            parts.append(errors_text(ctx))
+        elif i == "versions":
+            parts.append(versions_text(ctx))
+    opener = greeting(ctx.now, a.text) if a.greet else ""
+    if not parts:
+        if a.greet and a.thanks:
+            return Reply(f"{opener} Always a pleasure. Just say the word if you need anything.")
+        if a.thanks:
+            return Reply("You're very welcome, sir.")
+        if a.greet:
+            return Reply(f"{opener} How can I help? Ask me how we're doing today, or say **help**.")
+        return Reply(UNKNOWN)
+    if opener:
+        lead = "Here's where things stand." if any(i in ("today", "status", "bot") for i in a.intents) else ""
+        parts[0] = f"{opener} {lead}\n{parts[0]}" if lead else f"{opener}\n{parts[0]}"
+    text = "\n\n".join(parts)
+    if a.thanks:
+        text += "\n\nAnd you're very welcome, sir."
+    return Reply(text[:1990], journal=journal)

@@ -2,7 +2,7 @@
 
 **Goal:** an app that scans the market, finds setups, builds a full entry and exit plan for each, and in the end places trades by itself.
 
-**How:** a Python app (`app/`) that runs the scripts in [day-trader-skill/](day-trader-skill/) on a market schedule. Alpaca is the broker and Discord is how you see setups and approve trades. Claude builds and tunes the app; it never places orders. Later it may act as a filter that can only say no to a trade.
+**How:** a Python app (`app/`) that runs the scripts in [day-trader-skill/](day-trader-skill/) on a market schedule. Alpaca is the broker and Discord is how you see setups and approve trades. Claude builds and tunes the app; it never places orders. The bots trade autonomously by their rules; the only human or Uri decision is an emergency stop. Later, Uri answers questions about the fleet in plain language (Step 3).
 
 > Each step gets its own detailed plan, broken into sub-steps, when we start it. Those plans go under the step below.
 
@@ -12,8 +12,8 @@
 
 ```
 STEP 1a          STEP 1b              STEP 2           STEP 2b          STEP 3          STEP 4         STEP 5
-Alerts      ──►  Approve → paper ──►  Backtest    ──►  Bot fleet   ──►  Claude      ──► Hands-off ──►  Hands-off
-+ trade log      orders               (approve all)    (head, data,     filter (in      on paper       real money
+Alerts      ──►  Approve → paper ──►  Backtest    ──►  Bot fleet   ──►  Ask Uri     ──► Hands-off ──►  Hands-off
++ trade log      orders               (approve all)    (head, data,     (questions,     on paper       real money
                                       + strategy work  shared DB)       head bot)
 no orders        paper orders         no orders        paper orders     paper orders    paper orders   real orders,
                  you tap Approve                                        you tap         no tap         tiny size
@@ -25,7 +25,7 @@ no orders        paper orders         no orders        paper orders     paper or
 | 1b | One-tap approval → paper orders | 🟨 Built (1b.1–1b.7, 1b.8 part 1, 1b.9 live trade cards) · paper orders ON · gate: 2–3 weeks, ≥20 trades |
 | 2 | Backtest #1 (baseline) | 🟨 Framework done · baseline + 4 target runs · strategy variations next |
 | 2b | Bot fleet (strategy interface, shared DB, head bot, data service) | 🟨 2b.1 strategy interface ✅ · 2b.2 per-bot config ✅ · 2b.3 shared database ✅ · 2b.4 head bot built, going live |
-| 3 | Claude filter + Backtest #2 | ⬜ Not started (built into the head bot) |
+| 3 | Ask Uri: plain-language questions in Discord (no trade filter) | ⬜ Not started |
 | 4 | Hands-off on paper | ⬜ Not started |
 | 5 | Hands-off with real money | ⬜ Not started |
 
@@ -125,13 +125,26 @@ Status key: ⬜ Not started · 🟨 In progress · ✅ Done
 
 ---
 
-## Step 3: Claude filter + Backtest #2
+## Step 3: Ask Uri (plain-language questions in Discord)
 
-**What:** add Claude as a filter that can only say no to a trade, then rerun the Step 2 backtest and compare. It lives in the **head bot** (Step 2b), reviewing every bot's setups. If the head is down or slow, a bot trades without the filter (the baseline), so trading never waits on it ([how the head grows](plans/step-2b-bot-fleet.md#the-head-bot-from-here)).
+**Changed 2026-11-28:** the Claude trade filter is dropped. Bumi, Swing and future bots trade autonomously by their own
+rules; the only human or Uri decision is an emergency stop (`/pause-bumi`, `/flatten-bumi`, `/flatten-all`, Swing's Close
+now button). Instead, Claude goes into Uri as something you can talk to, like "why did you flag Bumi?" or "look into this
+error and tell me what's wrong."
 
-*Not designed yet on purpose. We plan this step when we get here.*
+**Stages:**
+1. **Ask Uri.** @mention or DM Uri with a question. It answers from live data (heartbeats, statuses, code versions, daily
+   records, the weekly check, trades, recent `#system` / `#setups` / summary messages) and the code (the repo is already on
+   its Railway server). Needs an Anthropic API key in Railway (a few cents a question).
+2. **Error capture.** Each bot saves its recent warnings and errors to the shared database, so Uri can answer "what went
+   wrong?" with the real error (Railway's logs aren't visible to Uri).
+3. **Later, maybe: hand off to Claude Code.** For something that needs a fix, Uri passes the problem along; the fix still
+   gets tested and deployed through Claude Code.
 
-**Gate:** the filter measurably beats the baseline. If it doesn't, leave it out.
+**Guardrails:** read-only (Uri explains and can suggest a command for you to run, but never changes code, settings or
+positions); only the owner can ask; keys and tokens are never sent to Claude; Uri explains, it doesn't fix.
+
+**Gate:** Uri answers real questions about the fleet correctly (e.g. it explains the Nov 27 weekly flag on Bumi).
 
 ---
 
@@ -171,7 +184,7 @@ Added to Uri, not a new bot:
 | 2026-11-17 | Broker: **Alpaca** (paper first) |
 | 2026-11-17 | Notifications and approvals: **Discord** (separate channels) instead of Telegram |
 | 2026-11-17 | One-tap approval (1b) comes **before** the backtest; the backtest assumes every trade is approved |
-| 2026-11-17 | Backtests are repeatable and compared; the baseline has no Claude filter, and the filter is tested later |
+| 2026-11-17 | Backtests are repeatable and compared; the baseline has no Claude filter, and the filter is tested later (filter dropped 2026-11-28) |
 | 2026-11-17 | ~~Starts on the Mac; moves to a server by Step 4~~ → **Runs on Railway from Step 1a** (you didn't want to keep the Mac on). Trade log on a Railway volume |
 | 2026-11-17 | First strategy is the **ORB bot** (opening range breakout, long only, US stocks only). Everything is tagged with a strategy id so more bots can be added later |
 | 2026-11-18 | **No `[ORB]` tag in the trading bot's Discord messages**: each bot posts under its own Discord name. Logs keep the tag; each strategy's backtests post as its own bot (`DISCORD_BOT_TOKEN_<ID>` on the Mac), tagged only when another bot posts them |
@@ -184,6 +197,7 @@ Added to Uri, not a new bot:
 | 2026-11-17 | Step 1b uses **free live data only** (measure Alpaca IEX vs Yahoo first; TradingView CME/COMEX can't be used: futures, no API) and moves the live bot onto the **backtest's engine** |
 | 2026-11-17 | Backtest baseline and Step 1b both use a **cash limit**: the $5k account can't use margin, so usually one ~$3.5k position at a time |
 | 2026-11-17 | Backtest framework started in parallel with the Step 1a live gate (assumed cost 0.03%/side until Step 1b's real fills). Baseline: Nov 2024 → Nov 2026, live v1 settings, cap 5 first come first served; ranking tested later |
+| 2026-11-28 | **No Claude trade filter.** Bots trade autonomously by their rules; only emergency stops involve you or Uri. Step 3 becomes **Ask Uri**: plain-language questions in Discord (live data + code, read-only), then error capture, then maybe a hand-off to Claude Code |
 | 2026-11-25 | **Bumi + Swing live plan:** Bumi on Alpaca (~75%), Swing v1.1 on MNQ futures (~25% margin, sized off the total), monthly rebalance. **Step 5b** adds rebalance advice, broker health, combined P&L and a fleet loss limit to Uri when Swing goes live on futures |
 | 2026-11-17 | Step 1a v1 settings: focus list = top ~150 most traded over $5 plus daily-scan hits; scan window 9:50–11:30 AM; trigger bar volume ≥ 1.0×; at most 5 alerts a day; stop at range midpoint, target 2R; $5k account / $50 max loss / $150 daily loss limit / 3 trades a day; shared Discord channels tagged `[ORB]` |
 

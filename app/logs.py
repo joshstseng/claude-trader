@@ -31,5 +31,12 @@ def setup(level: int = logging.INFO) -> None:
         h._claude_trader = True
         root.addHandler(h)
     root.setLevel(level)
+    try:                                       # Ask Uri, stage 2: recent warnings and errors in the shared database
+        from app import errorlog, tradelog
+        import os
+        if tradelog.database_url():
+            errorlog.install("head" if paths.IS_HEAD else (os.environ.get("STRATEGY", "orb").strip().lower() or "orb"))
+    except Exception:  # noqa: BLE001 - logging must work even if this doesn't
+        pass
     logging.getLogger("discord").setLevel(logging.WARNING)
     logging.getLogger("discord.client").setLevel(logging.ERROR)   # "voice not supported" noise

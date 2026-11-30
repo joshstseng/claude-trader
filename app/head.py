@@ -28,6 +28,8 @@ from __future__ import annotations
 
 import asyncio
 import json
+import re
+import secrets
 import logging
 import os
 import random
@@ -346,12 +348,56 @@ def version_check(trade_log: tradelog.TradeLog, now: datetime, alive: list[str])
     return latest, behind
 
 
+class AskContext:
+    """Everything Ask Uri's free answers read (app/ask.py). Built fresh for each message."""
+
+    def __init__(self, trade_log: tradelog.TradeLog, calendar, now: datetime):
+        from app import errorlog, weekly
+        self.log, self.cal = trade_log, calendar
+        self.now = now.astimezone(NY)
+        self.today = self.now.date().isoformat()
+        self.today_utc = now.astimezone(timezone.utc).date().isoformat()
+        self.since_24h = (now.astimezone(timezone.utc) - timedelta(hours=24)).isoformat(timespec="seconds")
+        self.session = calendar.session(self.now.date())
+        self.beats = trade_log.heartbeats()
+        self.stale_s = STALE_S
+        self.watching = watching(now, self.session)
+        self.global_pause = trade_log.global_pause()
+        self.versions = versions(trade_log)
+        alive = [r["bot"] for r in self.beats if age_s(r, now) <= STALE_S]
+        self.latest, self.behind = version_check(trade_log, now, alive)
+        self.error_bots = sorted({r["bot"] for r in self.beats} | {"head"})
+        self._now_utc = now
+        self._errors = errorlog.recent
+        self._records = lambda b: weekly.records(trade_log.fleet_prefix(f"daily:{b}:"))
+
+    def age(self, beat) -> float:
+        return age_s(beat, self._now_utc)
+
+    def errors(self, bot: str) -> list[dict]:
+        return self._errors(self.log, bot)
+
+    def records(self, bot: str) -> list[dict]:
+        return self._records(bot)
+
+    def daily_pairs(self):
+        return self.log.fleet_prefix("daily:")
+
+    def weekly(self) -> str | None:
+        got = weekly_report(self.log, self.cal, self.now.date())
+        return got[0] if got else None
+
+
+CONFIRM_WORDS = re.compile(r"^\s*(yes|y|yep|confirm(ed)?|do\s+it|go\s+ahead|proceed|affirmative)\W*\s*$")
+CANCEL_WORDS = re.compile(r"^\s*(no|n|nope|cancel|stop|never\s*mind|abort)\W*\s*$")
+CONFIRM_S = 120
+
+
 WEEKLY_AT = dtime(17, 0)        # the weekly check: after Swing's 4:05 PM record and Bumi's after-close plan
 
 
 def weekly_plan(trade_log: tradelog.TradeLog, calendar, now: datetime):
     """(text, details, day) when the weekly check is due and not yet posted, else None."""
-    from app import weekly
     et = now.astimezone(NY)
     today = et.date()
     s = calendar.session(today)
@@ -361,6 +407,12 @@ def weekly_plan(trade_log: tradelog.TradeLog, calendar, now: datetime):
     later = [today + timedelta(days=i) for i in range(1, 7)]
     if any(d.isocalendar()[:2] == (year, wk) and calendar.session(d) is not None for d in later):
         return None                                        # not the week's last market day
+    return weekly_report(trade_log, calendar, today)
+
+
+def weekly_report(trade_log: tradelog.TradeLog, calendar, today: date):
+    """(text, details, day) for the week so far, through today (Ask Uri shows it any time)."""
+    from app import weekly
     monday = today - timedelta(days=today.weekday())
     days = [monday + timedelta(days=i) for i in range(today.weekday() + 1)]
     sessions = sum(1 for d in days if calendar.session(d) is not None)
@@ -541,12 +593,96 @@ def make_head_bot(cfg: HeadSettings, trade_log: tradelog.TradeLog, calendar):
             self.started = datetime.now(timezone.utc)
             self._last_error_post = 0.0
             self._idle_msg = None          # the "no live trades" message in #live-trades
+            self._pending = {}             # Ask Uri confirmations: token -> (action, expires, channel id)
             self._add_commands()
 
         async def setup_hook(self) -> None:
             guild = discord.Object(id=cfg.guild_id)
             self.tree.copy_global_to(guild=guild)
             await self.tree.sync(guild=guild)
+
+        # ---- Ask Uri (app/ask.py): DMs and @mentions from the owner
+
+        async def on_message(self, message: discord.Message) -> None:
+            if message.author.bot or self.user is None:
+                return
+            if not (message.guild is None or self.user in message.mentions):
+                return
+            if message.author.id != cfg.owner_id:
+                await message.reply("I'm sorry, I only take requests from my owner.", mention_author=False)
+                return
+            text = re.sub(r"<@!?\d+>", " ", message.content).strip().lower()
+            pend = next(((k, v) for k, v in self._pending.items() if v[2] == message.channel.id), None)
+            if pend and (CONFIRM_WORDS.match(text) or CANCEL_WORDS.match(text)):
+                token, (action, expires, _) = pend
+                self._pending.pop(token, None)
+                if CANCEL_WORDS.match(text):
+                    await message.reply("Cancelled, sir. Nothing was changed.", mention_author=False)
+                elif time.monotonic() > expires:
+                    await message.reply("That confirmation expired, sir. Ask me again if you still want it.", mention_author=False)
+                else:
+                    await message.reply(await self.run_action(action, str(message.author.id)), mention_author=False)
+                return
+            from app import ask
+            try:
+                ctx = await asyncio.to_thread(AskContext, self.log, self.calendar, datetime.now(timezone.utc))
+                r = ask.answer(ask.parse(message.content), ctx)
+            except Exception:  # noqa: BLE001
+                log.exception("Ask Uri failed")
+                await message.reply("My apologies, sir. Something went wrong on my end while looking that up.", mention_author=False)
+                return
+            text_out, view, files = r.text, None, []
+            if r.action:
+                done = await self.run_action(r.action, str(message.author.id))
+                text_out = f"{text_out} {done[len('Done, sir. '):] if done.startswith('Done, sir. ') and text_out else done}".strip() if text_out else done
+            if r.confirm:
+                token = secrets.token_hex(4)
+                self._pending[token] = (r.confirm, time.monotonic() + CONFIRM_S, message.channel.id)
+                view = discord.ui.View(timeout=CONFIRM_S)
+                view.add_item(discord.ui.Button(label="Confirm", style=discord.ButtonStyle.danger, custom_id=f"uri:confirm:{token}"))
+                view.add_item(discord.ui.Button(label="Cancel", style=discord.ButtonStyle.secondary, custom_id=f"uri:cancel:{token}"))
+                text_out += "\n-# Press Confirm, or reply **yes** within 2 minutes."
+            if r.journal:
+                import io
+                files = [discord.File(io.BytesIO(r.journal), filename=f"journal-{datetime.now(NY):%Y-%m-%d}.zip")]
+            await message.reply(text_out[:1990], view=view, files=files, mention_author=False)
+
+        async def run_action(self, action: tuple, by: str) -> str:
+            kind = action[0]
+            if kind == "global_pause":
+                await asyncio.to_thread(self.log.set_fleet, "global_pause", action[1])
+                return ("⏸️ Done, sir. The global pause is on: no bot places new orders until you say **resume all**. "
+                        "Open trades keep their protection." if action[1] == "on" else
+                        "▶️ Done, sir. The global pause is off, and the bots are trading again.")
+            if kind == "bot_command":
+                return "Done, sir. " + await self.bot_command(action[1], action[2], by)
+            if kind == "flatten_all":
+                return await self.flatten_all(by)
+            return "I'm not sure how to do that, sir."
+
+        async def on_interaction(self, interaction: discord.Interaction) -> None:
+            cid = (interaction.data or {}).get("custom_id", "") if interaction.type == discord.InteractionType.component else ""
+            if not cid.startswith(("uri:confirm:", "uri:cancel:")):
+                return
+            if interaction.user.id != cfg.owner_id:
+                await interaction.response.send_message("Only the owner can do that.", ephemeral=True)
+                return
+            token = cid.rsplit(":", 1)[1]
+            got = self._pending.pop(token, None)
+            try:
+                await interaction.message.edit(view=None)
+            except Exception:  # noqa: BLE001
+                pass
+            if got is None or cid.startswith("uri:cancel:"):
+                await interaction.response.send_message("Cancelled, sir. Nothing was changed." if got else
+                                                        "That confirmation has expired, sir.")
+                return
+            action, expires, _ = got
+            if time.monotonic() > expires:
+                await interaction.response.send_message("That confirmation expired, sir. Ask me again if you still want it.")
+                return
+            await interaction.response.defer()
+            await interaction.followup.send(await self.run_action(action, str(interaction.user.id)))
 
         async def on_ready(self) -> None:
             log.info("Discord: logged in as %s", self.user)
