@@ -151,6 +151,12 @@ class Voice:
 
     async def join(self, channel) -> bool:
         try:
+            existing = getattr(channel.guild, "voice_client", None)   # a connection we lost track of (e.g. after leave/join)
+            if existing is not None and existing is not self.vc:
+                if existing.is_connected():
+                    self.vc = existing
+                else:
+                    await existing.disconnect(force=True)
             if self.vc and self.vc.is_connected():
                 if self.vc.channel.id != channel.id:
                     await self.vc.move_to(channel)
@@ -163,9 +169,9 @@ class Voice:
 
     async def leave(self) -> bool:
         was = bool(self.vc and self.vc.is_connected())
-        if was:
+        if self.vc is not None:
             try:
-                await self.vc.disconnect()
+                await self.vc.disconnect(force=True)
             except Exception:  # noqa: BLE001
                 log.warning("couldn't leave the voice channel", exc_info=True)
         self.vc = None
