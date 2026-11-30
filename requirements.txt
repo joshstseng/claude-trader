@@ -1,7 +1,10 @@
 alpaca-py==0.45.0
-discord.py==2.7.1
+discord.py[voice]==2.7.1
 python-dotenv==1.2.4
 tzdata==2026.6
 psycopg[binary]==3.3.9
 numpy==2.5.5
 pandas==3.1.1
+PyNaCl==1.5.0
+davey==0.2.0
+edge-tts==7.4.2

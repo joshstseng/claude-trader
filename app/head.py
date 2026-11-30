@@ -600,6 +600,8 @@ def make_head_bot(cfg: HeadSettings, trade_log: tradelog.TradeLog, calendar):
             self._last_error_post = 0.0
             self._idle_msg = None          # the "no live trades" message in #live-trades
             self._pending = {}             # Ask Uri confirmations: token -> (action, expires, channel id)
+            from app.voice import Voice
+            self.voice = Voice(self, cfg.owner_id, store=trade_log)
             self._add_commands()
 
         async def setup_hook(self) -> None:
@@ -639,6 +641,34 @@ def make_head_bot(cfg: HeadSettings, trade_log: tradelog.TradeLog, calendar):
                 await message.reply("My apologies, sir. Something went wrong on my end while looking that up.", mention_author=False)
                 return
             text_out, view, files = r.text, None, []
+            vchan = self.voice.owner_channel(self.get_guild(cfg.guild_id))
+            speak = vchan is not None
+            if r.voice == "join":
+                ok = vchan is not None and await self.voice.join(vchan)
+                text_out = (f"{text_out} Joining you in **{vchan.name}**, sir.".strip() if ok else
+                            "You'll need to be in a voice channel first, sir." if vchan is None else
+                            "I couldn't join that voice channel, sir. I may need the Connect and Speak permissions there.")
+                speak = ok
+            elif r.voice == "leave":
+                text_out = "Leaving the voice channel, sir." if await self.voice.leave() else "I'm not in a voice channel, sir."
+                speak = False
+            elif r.voice == "stop":
+                self.voice.stop()
+                text_out, speak = "Of course, sir.", False
+            elif r.voice == "list":
+                from app.voice import voices_text
+                text_out = voices_text()
+                speak = False
+            elif r.voice == "current":
+                from app.voice import describe
+                text_out = "I'm currently speaking as " + describe(await asyncio.to_thread(self.voice.settings)) + ", sir."
+            elif r.voice == "test":
+                text_out = ("Testing, sir. This is how I sound at the moment." if vchan is not None else
+                            "Join a voice channel and ask me again, sir, and I'll say something so you can hear me.")
+            elif r.voice:                         # set:<name>, faster, slower, deeper, higher, reset
+                from app.voice import describe
+                st = await asyncio.to_thread(self.voice.change, r.voice)
+                text_out = ("Voice reset to " if r.voice == "reset" else "Very good, sir. Now speaking as ") + describe(st) + "."
             if r.action:
                 done = await self.run_action(r.action, str(message.author.id))
                 text_out = f"{text_out} {done[len('Done, sir. '):] if done.startswith('Done, sir. ') and text_out else done}".strip() if text_out else done
@@ -653,6 +683,12 @@ def make_head_bot(cfg: HeadSettings, trade_log: tradelog.TradeLog, calendar):
                 import io
                 files = [discord.File(io.BytesIO(r.journal), filename=f"journal-{datetime.now(NY):%Y-%m-%d}.zip")]
             await message.reply(text_out[:1990], view=view, files=files, mention_author=False)
+            if speak and text_out:
+                asyncio.create_task(self.voice.say(vchan, text_out))
+
+        async def on_voice_state_update(self, member, before, after) -> None:
+            if member.id == cfg.owner_id:
+                await self.voice.owner_moved(before.channel, after.channel)
 
         async def run_action(self, action: tuple, by: str) -> str:
             kind = action[0]

@@ -55,6 +55,7 @@ class Asked:
     command: tuple[str, str] | None = None          # (verb, target)
     period: str = "today"
     rundown: bool = False
+    voice: str | None = None                        # "join", "leave" or "stop"
 
 
 @dataclass
@@ -63,12 +64,52 @@ class Reply:
     action: tuple | None = None                     # ("bot_command", command, bot) or ("global_pause", "on"/"off")
     confirm: tuple | None = None                    # an action that needs the owner's confirmation first
     journal: bytes | None = None
+    voice: str | None = None                        # a voice action for Uri: join / leave / stop
+
+
+VOICE_JOIN = re.compile(r"\b(join|come\s+(to|into|in)|hop\s+(in|into|on)|get\s+(in|into|on))\s+(the\s+|my\s+)?(voice|vc|call)\b|"
+                        r"\bjoin\s+me\b|\bcome\s+talk\s+to\s+me\b")
+VOICE_LEAVE = re.compile(r"\b(leave|exit|get\s+out\s+of|disconnect\s+from|drop\s+out\s+of|hop\s+off)\s+(the\s+)?(voice|vc|call)\b|"
+                         r"\bhang\s+up\b|\bdisconnect\b")
+VOICE_STOP = re.compile(r"\b(stop\s+talking|be\s+quiet|shush|quiet\s+please|that'?s\s+enough|enough\s+talking|silence)\b")
+
+
+VOICE_NAMES = r"(ryan|thomas|sonia|libby|andrew|christopher|guy|eric|brian|aria|jenny|emma)"
+VOICE_SET = re.compile(rf"\b(use|switch\s+to|change\s+to|try|pick)\s+(the\s+)?{VOICE_NAMES}(\s+voice)?\b|"
+                       rf"\b(switch|change|set)\s+(your\s+)?voice\s+to\s+{VOICE_NAMES}\b|\b(sound|talk)\s+like\s+{VOICE_NAMES}\b")
+VOICE_LIST = re.compile(r"\b(list|show|what)\s+(the\s+|your\s+)?(voices|voice\s+options)\b|\bvoice\s+options\b|\bwhich\s+voices\b")
+VOICE_NOW = re.compile(r"\bwhat\s+voice\s+(are\s+you|is\s+this|do\s+you)\b|\bcurrent\s+voice\b")
+
+
+def voice_change(t: str) -> str | None:
+    m = VOICE_SET.search(t)
+    if m:
+        return "set:" + next(g for g in m.groups() if g and g in VOICE_NAMES.strip("()").split("|"))
+    if VOICE_LIST.search(t):
+        return "list"
+    if VOICE_NOW.search(t):
+        return "current"
+    if re.search(r"\b(speak|talk)\s+(a\s+bit\s+|a\s+little\s+|much\s+)?faster\b|\bspeed\s+(it\s+)?up\b", t):
+        return "faster"
+    if re.search(r"\b(speak|talk)\s+(a\s+bit\s+|a\s+little\s+|much\s+)?slower\b|\bslow\s+(it\s+)?down\b", t):
+        return "slower"
+    if re.search(r"\b(deeper|lower)\s+(voice|pitch)\b|\bvoice\s+(deeper|lower)\b", t):
+        return "deeper"
+    if re.search(r"\b(higher)\s+(voice|pitch)\b|\bvoice\s+higher\b", t):
+        return "higher"
+    if re.search(r"\b(reset|default)\s+(your\s+|the\s+)?voice\b|\bvoice\s+back\s+to\s+(normal|default)\b", t):
+        return "reset"
+    if re.search(r"\b(test|try)\s+(your|the)\s+voice\b|\bsay\s+something\b", t):
+        return "test"
+    return None
 
 
 def parse(text: str) -> Asked:
     t = re.sub(r"<@!?\d+>", " ", text).lower().replace("’", "'")
     t = re.sub(r"\s+", " ", t).strip()
     a = Asked(text=t, greet=bool(re.search(GREETING, t)), thanks=bool(re.search(THANKS, t)))
+    a.voice = (voice_change(t) or ("join" if VOICE_JOIN.search(t) else "leave" if VOICE_LEAVE.search(t)
+                                   else "stop" if VOICE_STOP.search(t) else None))
     m = COMMAND.search(t)
     if m and not re.search(rf"\b(why|what|how|when)\b[^.?!]*\b{m.group(1)}", t):
         a.command = (VERB[m.group(1)], m.group(2))
@@ -321,6 +362,8 @@ HELP = ("Here is what I can answer straight away, sir:\n"
         "• **Why isn't Bumi trading?**\n"
         "• **Any errors?** and **versions**\n"
         "• Commands: **pause / resume Bumi**, **pause / resume all**, **flatten Bumi / all** (I'll ask you to confirm)\n"
+        "• Voice: talk to me while you're in a voice channel and I'll read my answers aloud. **Join voice**, **leave voice**, **stop talking**, "
+        "**list voices**, **use the Thomas voice**, **speak faster**\n"
         "Anything else will go to Claude once that's switched on.")
 
 UNKNOWN = ("My apologies, sir. I didn't quite catch that, and my Claude connection isn't switched on yet, so I can only "
@@ -352,6 +395,8 @@ def answer(a: Asked, ctx) -> Reply:
         if a.greet:
             r.text = f"{greeting(ctx.now, a.text)} {r.text.replace('Please confirm, sir:', 'Please confirm:')}".strip()
         return r
+    if a.voice and not a.intents:
+        return Reply("", voice=a.voice)             # Uri fills in the words once it knows whether you're in voice
     parts, journal = [], None
     for i in a.intents:
         if i == "help":
