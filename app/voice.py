@@ -272,7 +272,10 @@ class Voice:
             await self.leave()
 
 
-class _Counted:
+import discord  # noqa: E402 - Discord's player only accepts its own AudioSource type
+
+
+class _Counted(discord.AudioSource):
     """Wraps an audio source to count the packets actually sent (for "voice check")."""
 
     def __init__(self, source):
@@ -289,4 +292,3 @@ class _Counted:
 
     def cleanup(self) -> None:
         self.source.cleanup()
-

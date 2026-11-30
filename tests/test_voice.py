@@ -96,6 +96,24 @@ class Encryption(unittest.TestCase):
             self.assertEqual(ask.parse(q).voice, "check", q)
 
 
+class Player(unittest.TestCase):
+    def test_counter_is_a_discord_audio_source_and_counts(self):
+        import discord
+
+        class Src(discord.AudioSource):
+            def __init__(self): self.left = 3
+            def read(self):
+                self.left -= 1
+                return b"x" if self.left >= 0 else b""
+            def is_opus(self): return True
+        c = voice._Counted(Src())
+        self.assertIsInstance(c, discord.AudioSource)                 # discord's player refuses anything else
+        while c.read():
+            pass
+        self.assertEqual(c.n, 3)
+        self.assertTrue(c.is_opus())
+
+
 class Channel(unittest.TestCase):
     def test_finds_the_owners_channel(self):
         class Ch:
