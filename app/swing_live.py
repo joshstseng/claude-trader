@@ -877,7 +877,32 @@ class Routine:
         self.broker.close_all()
         return f"closing {abs(pos)} {self.sym}" if pos else "nothing was open"
 
+    def bot_command(self, command: str, today: str) -> tuple[str | None, str]:
+        """Uri's Swing-only controls (pause / resume / flatten Swing). Returns (what to post or None, the ack).
+        Swing's own pause sits beside the global one: no new entries, while an open trade keeps its stop and exits."""
+        if command == "pause:swing":
+            self.state.doc["paused"] = True
+            self.state.save()
+            return ("⏸️ **Swing paused** by Uri: no new entries. An open trade keeps its stop and exits as normal. "
+                    "Bumi is unaffected."), "paused"
+        if command == "resume:swing":
+            self.state.doc["paused"] = False
+            self.state.save()
+            rec = self.state.day(today)
+            later = rec is not None and rec.get("halted")
+            return ("▶️ **Swing resumed** by Uri" + (f". It's stopped for the rest of today ({rec.get('halt_why')}), "
+                                                    "so it trades again next session." if later else ".")), \
+                   "resumed" + (", trading again next session" if later else "")
+        if command == "flatten:swing":
+            self.state.doc["paused"] = True
+            result = self.flatten(today)
+            return (f"🛑 **Swing flattened** by Uri: {result}. Swing is paused until you resume it. Bumi is unaffected.",
+                    f"flattened: {result}")
+        return None, f"unknown command {command!r}, ignored"
+
     def status_text(self, today: str) -> str:
+        if self.state.doc.get("paused"):
+            return f"{self.mode} mode · ⏸️ paused (resume Swing to trade again)"
         rec = self.state.day(today)
         if not rec:
             return f"{self.mode} mode · waiting for the session"

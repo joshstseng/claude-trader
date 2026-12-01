@@ -209,6 +209,24 @@ class Live(unittest.TestCase):
         self.assertTrue(self.broker.closed)
         self.assertEqual(len(self.broker.sent), n)
 
+    def test_swing_only_pause_resume_flatten(self):
+        self.pause = None                                                      # swing_run: global pause or Swing's own
+        r = self.routine(); r.paused = lambda: bool(self.state.doc.get("paused")); d = DAY.isoformat()
+        text, ack = r.bot_command("pause:swing", d)
+        self.assertEqual(ack, "paused"); self.assertIn("Bumi is unaffected", text)
+        self.assertTrue(L.State(self.file).doc["paused"])                      # saved, so it survives a restart
+        self.assertIn("paused", r.status_text(d))
+        self.at(r, 9, 1); self.force(r); self.at(r, 10, 0)
+        self.assertEqual(self.broker.sent, [])                                 # no new entry while paused
+        self.assertTrue(any("paused, so it skipped" in x for x in self.posts))
+        text, ack = r.bot_command("resume:swing", d)
+        self.assertEqual(ack, "resumed"); self.assertFalse(self.state.doc["paused"])
+        text, ack = r.bot_command("flatten:swing", d)
+        self.assertTrue(self.broker.closed); self.assertTrue(self.state.doc["paused"]); self.assertTrue(ack.startswith("flattened"))
+        text, ack = r.bot_command("resume:swing", d)
+        self.assertIn("next session", text)                                    # a flatten stops the rest of today
+        self.assertEqual(r.bot_command("pause:bumi", d), (None, "unknown command 'pause:bumi', ignored"))
+
     def test_short_pnl_and_numbers(self):
         r = self.routine(); r.book("sell", 10, 100.0, "2026-11-23", datetime(2026, 11, 23, 15, tzinfo=NY), "x"); r.book("buy", 10, 99.0, "2026-11-23", datetime(2026, 11, 23, 15, 5, tzinfo=NY), "y")
         n = L.numbers(self.state)

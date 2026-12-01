@@ -13,6 +13,7 @@ What it does:
     /resume-all     lifts it (a bot's own /pause stays as it was)
     /flatten-all    global pause + a "flatten" command in the shared database; each bot closes its own
     /pause-bumi, /resume-bumi, /flatten-bumi   Bumi-only controls through the same commands table
+    /pause-swing, /resume-swing, /flatten-swing   the same for Swing
     /journal        every bot's paper trades and fills as two CSV files (app/journal.py)
                     account with its own keys and answers; the head reports who did what
     #live-trades    while no bot has a trade open, one light "no live trades" message (a new line each
@@ -1060,6 +1061,29 @@ def make_head_bot(cfg: HeadSettings, trade_log: tradelog.TradeLog, calendar):
                     return
                 await interaction.response.defer()
                 await interaction.followup.send(await self.bot_command("flatten:bumi", "bumi", str(interaction.user.id)))
+
+            @tree.command(name="pause-swing", description="Pause only Swing: no new entries, an open trade keeps its stop (Bumi unaffected)")
+            @owner
+            async def pause_swing(interaction: discord.Interaction):
+                await interaction.response.defer()
+                await interaction.followup.send(await self.bot_command("pause:swing", "swing", str(interaction.user.id)))
+
+            @tree.command(name="resume-swing", description="Lift Swing's own pause")
+            @owner
+            async def resume_swing(interaction: discord.Interaction):
+                await interaction.response.defer()
+                await interaction.followup.send(await self.bot_command("resume:swing", "swing", str(interaction.user.id)))
+
+            @tree.command(name="flatten-swing", description="KILL SWITCH for Swing only: close its position and orders, then pause it")
+            @app_commands.describe(confirm='type "yes" to close Swing\'s position now')
+            @owner
+            async def flatten_swing(interaction: discord.Interaction, confirm: str):
+                if confirm.strip().lower() != "yes":
+                    await interaction.response.send_message(
+                        "Nothing done. Type `/flatten-swing confirm:yes` to close Swing's position.", ephemeral=True)
+                    return
+                await interaction.response.defer()
+                await interaction.followup.send(await self.bot_command("flatten:swing", "swing", str(interaction.user.id)))
 
             @tree.error
             async def on_error(interaction: discord.Interaction, error: app_commands.AppCommandError):

@@ -193,7 +193,12 @@ class Answers(unittest.TestCase):
         r = ask.answer(ask.parse("flatten bumi"), Ctx())
         self.assertEqual(r.confirm, ("bot_command", "flatten:bumi", "bumi")); self.assertIn("Please confirm:", r.text)
         self.assertEqual(ask.answer(ask.parse("flatten all"), Ctx()).confirm, ("flatten_all",))
-        self.assertIn("doesn't have a pause of its own", ask.answer(ask.parse("pause swing"), Ctx()).text)
+        self.assertEqual(ask.answer(ask.parse("pause swing"), Ctx()).action, ("bot_command", "pause:swing", "swing"))
+        self.assertEqual(ask.answer(ask.parse("resume swing"), Ctx()).action, ("bot_command", "resume:swing", "swing"))
+        self.assertEqual(ask.answer(ask.parse("Swing needs to be paused"), Ctx()).action, ("bot_command", "pause:swing", "swing"))
+        r = ask.answer(ask.parse("flatten swing"), Ctx())
+        self.assertEqual(r.confirm, ("bot_command", "flatten:swing", "swing")); self.assertIn("Bumi is unaffected", r.text)
+        self.assertIsNone(ask.answer(ask.parse("flatten swing"), Ctx()).action)     # never without the confirm
 
     def test_help_journal_weekly_versions(self):
         self.assertIn("Here's what I can answer straight away:", ask.answer(ask.parse("help"), Ctx()).text)

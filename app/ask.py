@@ -437,7 +437,7 @@ HELP = ("Here's what I can answer straight away:\n"
         "• **Why isn't Bumi trading?**\n"
         "• **Any errors?** and **versions**\n"
         "• **What's the VIX?**\n"
-        "• Commands: **pause / resume Bumi**, **pause / resume all**, **flatten Bumi / all** (I'll ask you to confirm)\n"
+        "• Commands: **pause / resume / flatten** **Swing**, **Bumi** or **all** (I'll ask you to confirm a flatten)\n"
         "• Voice: talk to me while you're in a voice channel and I'll read my answers aloud. **Join voice**, **leave voice**, **stop talking**, "
         "**list voices**, **use the Thomas voice**, **speak faster**\n"
         "Anything else will go to Claude once that's switched on.")
@@ -457,14 +457,16 @@ def command_reply(verb: str, target: str) -> Reply:
         if target == "bumi":
             return Reply("Please confirm: **flatten Bumi** sells everything in Bumi's account at market and pauses Bumi. "
                          "Swing is unaffected.", confirm=("bot_command", "flatten:bumi", "bumi"))
-        return Reply(f"I can only flatten Bumi or all bots by name. For {target.capitalize()}, use **flatten all**, or its own "
-                     "controls (Swing's Close now button appears when its data drops).")
+        if target == "swing":
+            return Reply("Please confirm: **flatten Swing** closes Swing's QQQ position at market, cancels its orders and pauses "
+                         "Swing. Bumi is unaffected.", confirm=("bot_command", "flatten:swing", "swing"))
+        return Reply("I can flatten **Swing**, **Bumi**, or **all**.")
     on = verb == "pause"
     if allbots:
         return Reply("", action=("global_pause", "on" if on else "off"))
-    if target == "bumi":
-        return Reply("", action=("bot_command", f"{'pause' if on else 'resume'}:bumi", "bumi"))
-    return Reply(f"{target.capitalize()} doesn't have a pause of its own. **{'Pause' if on else 'Resume'} all** affects every bot.")
+    if target in TRADING:
+        return Reply("", action=("bot_command", f"{'pause' if on else 'resume'}:{target}", target))
+    return Reply(f"I can {verb} **Swing**, **Bumi**, or **all**.")
 
 
 def answer(a: Asked, ctx) -> Reply:

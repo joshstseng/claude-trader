@@ -112,7 +112,7 @@ async def live() -> None:
         return bar_rows(data, sym, datetime.combine(day, dtime(9, 30), tzinfo=NY), None, DataFeed.IEX)   # real-time feed
 
     routine = L.Routine(s, state, calendar, broker, history, today, post, lambda d, t: db.save_report("swing", d, t),
-                        db.global_pause, run_mode, publish=lambda d, x: db.set_fleet(f"daily:swing:{d}", json.dumps(x)), alert=alert)
+                        lambda: db.global_pause() or bool(state.doc.get("paused")), run_mode, publish=lambda d, x: db.set_fleet(f"daily:swing:{d}", json.dumps(x)), alert=alert)
 
     async def channel(cid):
         return client.get_channel(cid) or await client.fetch_channel(cid)
@@ -167,7 +167,8 @@ async def live() -> None:
     async def beats():
         while True:
             try:
-                note = "paused (global)" if await asyncio.to_thread(hb.global_pause) else f"running ({run_mode})"
+                note = ("paused (global)" if await asyncio.to_thread(hb.global_pause) else
+                        "paused" if state.doc.get("paused") else f"running ({run_mode})")
                 name = client.user.name if client.user else None
                 status = routine.status_text(datetime.now(NY).date().isoformat())
                 await asyncio.to_thread(hb.beat, "swing", note, name=name, status=status)
@@ -202,7 +203,10 @@ async def live() -> None:
                         async with busy:
                             result = await asyncio.to_thread(routine.morning_preview, c["note"])
                     else:
-                        result = f"unknown command {c['command']!r}, ignored"
+                        async with busy:
+                            text, result = await asyncio.to_thread(routine.bot_command, c["command"], datetime.now(NY).date().isoformat())
+                        if text:
+                            await post_async("system", text, False)
                     await asyncio.to_thread(cmds.ack_command, c["id"], "swing", result)
             except Exception:  # noqa: BLE001
                 log.warning("fleet command check failed", exc_info=True)
