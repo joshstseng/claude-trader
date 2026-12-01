@@ -8,7 +8,7 @@ import os
 from pathlib import Path
 
 from app import settings, tradelog
-from app.backtest.run import DB, REPORTS
+from app.backtest.common import DB, REPORTS
 
 
 def save_and_post(label: str, start: str, end: str, settings_doc: dict, summary: str, report_md: str,
@@ -32,7 +32,7 @@ def save_and_post(label: str, start: str, end: str, settings_doc: dict, summary:
         channel = settings.discord_backtests_channel()
         if channel is None:
             raise RuntimeError("DISCORD_CHANNEL_BACKTESTS isn't set")
-        from app.discord_bot import post_once
+        from app.discord_util import post_once
         cfg = settings.discord_settings()
         token = (os.environ.get("DISCORD_BOT_TOKEN_HEAD") or "").strip()
         if token:

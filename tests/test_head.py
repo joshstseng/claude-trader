@@ -13,7 +13,6 @@ from pathlib import Path
 from unittest import mock
 
 from app import head, market, settings, tradelog
-from app.flatten import FlattenReport
 
 
 def setUpModule():          # these tests use "orb" as a stand-in bot; retirement is tested on its own (test_head.Retired)
@@ -101,18 +100,9 @@ class FleetDataTest(unittest.TestCase):
         self.log.close()
         self.tmp.cleanup()
 
-    def trade(self, strat, day, sym, *, alerted=True, order=None, entry=100.0, stop=98.0):
-        run = self.log.start_run(strat, "live", {}, date_from=day, date_to=day)
-        self.log.db.execute("INSERT INTO signals (run_id, strategy, source, date, symbol, status, entry, stop, target,"
-                            " created_at) VALUES (?, ?, 'live', ?, ?, 'pass', ?, ?, 104, 'x')",
-                            (run, strat, day, sym, entry, stop))
-        sid = self.log.db.execute("SELECT max(id) FROM signals").fetchone()[0]
-        self.log.record_alert(sid, sent=alerted, held_reason=None if alerted else "daily alert cap (5)")
-        if order is not None:
-            cid = f"{strat}-{day}-{sid}"
-            self.log.add_order(sid, cid, sym, 10, entry, stop, 104)
-            self.log.update_order(cid, **order)
-        return sid
+    def numbers(self, bot, days, open_=0, at_risk=0.0, all_time=0.0):
+        self.log.set_fleet(f"numbers:{bot}", json.dumps({"days": days, "open": open_, "at_risk": at_risk,
+                                                         "all_time": all_time, "all_trades": 3}))
 
     def test_commands_are_carried_out_once_per_bot(self):
         cid = self.log.add_command("flatten", by="me")
@@ -131,42 +121,35 @@ class FleetDataTest(unittest.TestCase):
 
     def test_numbers_and_summary(self):
         day = "2026-11-19"
-        self.trade("orb", day, "TSLA", order=dict(status="closed", filled_qty=10, filled_price=100.0,
-                                                    exit_price=104.0, pnl_usd=40.0))
-        self.trade("orb", day, "NVDA", order=dict(status="filled", filled_qty=10, filled_price=101.0))
-        self.trade("orb", day, "AMD", alerted=False)
-        self.trade("orb", "2026-11-18", "CMG", order=dict(status="closed", filled_qty=10, filled_price=100.0,
-                                                           exit_price=99.0, pnl_usd=-10.0))
-        self.trade("demo", day, "AAPL", order=dict(status="closed", filled_qty=10, filled_price=100.0,
-                                                    exit_price=98.0, pnl_usd=-20.0))
-        n = head.bot_numbers(self.log, "orb", day)
-        self.assertEqual((n["signals"], n["alerts"], n["orders"], n["closed"], n["wins"]), (3, 2, 2, 1, 1))
-        self.assertEqual((n["day_pnl"], n["all_time"], n["open"]), (40.0, 30.0, 1))
-        self.assertAlmostEqual(n["at_risk"], 30.0)                    # NVDA: (101 - 98) x 10 sh
-        self.assertEqual(head.bot_numbers(self.log, "demo", day)["day_pnl"], -20.0)   # kept apart by bot
+        self.numbers("swing", {day: {"orders": 2, "filled": 2, "closed": 1, "wins": 1, "day_pnl": 40.0}}, all_time=30.0)
+        self.numbers("bumi", {day: {"orders": 1, "closed": 1, "wins": 0, "day_pnl": -20.0}}, open_=2, at_risk=55.0, all_time=-5.0)
+        n = head.bot_numbers(self.log, "swing", day)
+        self.assertEqual((n["orders"], n["closed"], n["wins"], n["day_pnl"], n["all_time"], n["open"]), (2, 1, 1, 40.0, 30.0, 0))
+        self.assertEqual(head.bot_numbers(self.log, "bumi", day)["day_pnl"], -20.0)   # kept apart by bot
+        self.assertEqual(head.bot_numbers(self.log, "swing", "2026-11-18")["day_pnl"], 0.0)
 
-        now = et(16, 35)
-        self.log.beat("orb")
+        self.log.beat("swing")
+        self.log.beat("bumi")
         self.log.beat("head")
-        self.assertEqual(head.fleet_bots(self.log, datetime.now(timezone.utc), day), ["demo", "orb"])
-        text = head.summary_text([head.bot_numbers(self.log, b, day) for b in ("demo", "orb")], day, False)
+        self.assertEqual(head.fleet_bots(self.log, datetime.now(timezone.utc), day), ["bumi", "swing"])
+        text = head.summary_text([head.bot_numbers(self.log, b, day) for b in ("swing", "bumi")], day, False)
         self.assertIn("🧭 **Fleet · Thu Nov 19**", text)
-        self.assertIn("\n\n**ORB bot** · **+$40.00** · 1 closed (1 won) · ⚠️ 1 still open\n"
-                      "-# 3 signals · 2 alerts · 2 orders · all-time +$30.00\n\n", text)
+        self.assertIn("\n\n**SWING bot** · **+$40.00** · 1 closed (1 won)\n-# 2 orders · all-time +$30.00\n\n", text)
+        self.assertIn("**BUMI bot** · **−$20.00** · 1 closed (0 won) · 2 held overnight", text)
         self.assertIn("**Fleet today +$20.00**", text)
-        one = head.summary_text([head.bot_numbers(self.log, "orb", day)], day, True)
+        one = head.summary_text([head.bot_numbers(self.log, "swing", day)], day, True)
         self.assertIn("global pause is **on**", one)
         self.assertNotIn("Fleet today", one)                         # one bot: no total line
-        del now
 
     def test_status(self):
         day = datetime.now(NY).strftime("%Y-%m-%d")
-        self.trade("orb", day, "NVDA", order=dict(status="filled", filled_qty=10, filled_price=101.0))
-        self.log.beat("orb", "running")
+        self.numbers("swing", {day: {"orders": 1}}, open_=1, at_risk=30.0)
+        self.log.beat("swing", "running")
         self.log.set_fleet("global_pause", "on")
         text = head.status_text(self.log, datetime.now(timezone.utc), SESSION)
         self.assertIn("global pause on", text)
-        self.assertIn("**ORB bot** 🟢 running", text)
+        self.assertIn("**SWING bot** 🟢 running", text)
+        self.assertIn("today: 1 orders", text)
         self.assertIn("Money at risk across bots: $30.00", text)
 
     def test_flatten_report(self):
@@ -175,54 +158,6 @@ class FleetDataTest(unittest.TestCase):
         self.assertIn("✅ **ORB bot**: closed 2", text)
         self.assertIn("⚠️ **VWAP bot**: no answer", text)
         self.assertIn("No trading bot is alive", head.flatten_report([], []))
-
-
-class FakeBot:
-    def __init__(self, rep):
-        self.flattener, self.rep, self.posted, self.after = object(), rep, [], []
-
-    async def flatten_now(self, phase):
-        self.phase = phase
-        return self.rep, self.rep.text() if self.rep.anything else "nothing"
-
-    async def post_system(self, text, ping=False):
-        self.posted.append(text)
-
-    async def after_flatten(self, rep, text):
-        self.after.append(text)
-
-
-class TradingBotSideTest(unittest.TestCase):
-    def test_flatten_command(self):
-        from app.__main__ import run_fleet_command
-        rep = FlattenReport("flatten all", exits=[("TSLA", 6, "flatten", 400.0, 12.5)], cancelled_entries=["AMD"])
-        bot = FakeBot(rep)
-        result = asyncio.run(run_fleet_command(bot, "flatten"))
-        self.assertEqual(bot.phase, "flatten all")
-        self.assertEqual(result, "closed 1 · cancelled 1 unfilled")
-        self.assertIn("Flattened by the head bot's /flatten-all", bot.posted[0])
-        self.assertEqual(len(bot.after), 1)
-        self.assertEqual(asyncio.run(run_fleet_command(FakeBot(FlattenReport("flatten all")), "flatten")),
-                         "nothing was open")
-        self.assertIn("unknown", asyncio.run(run_fleet_command(bot, "dance")))
-
-    def test_the_bot_answers_the_heads_command(self):
-        from app import __main__ as m
-        with tempfile.TemporaryDirectory() as d:
-            log = tradelog.TradeLog(Path(d) / "t.db")
-            cid = log.add_command("flatten")
-            bot = FakeBot(FlattenReport("flatten all"))
-
-            async def go():
-                t = asyncio.create_task(m.fleet_commands(bot, every_s=0.05, trade_log=log))
-                for _ in range(100):
-                    await asyncio.sleep(0.02)
-                    if log.command_acks(cid):
-                        break
-                t.cancel()
-            asyncio.run(go())
-            self.assertEqual([(a["bot"], a["result"]) for a in log.command_acks(cid)], [("orb", "nothing was open")])
-            log.close()
 
 
 class HeadBotTest(unittest.TestCase):
@@ -318,31 +253,6 @@ class HeadBotTest(unittest.TestCase):
         self.assertTrue(all(len(p) <= 1900 for p in parts))
         self.assertEqual("\n".join(parts), text)
         self.assertEqual(head.chunks("y" * 4000, 1900)[0], "y" * 1900)
-
-
-class DailyReportTest(unittest.TestCase):
-    def test_the_bot_hands_its_summary_to_the_head(self):
-        from app.__main__ import daily_report
-        with tempfile.TemporaryDirectory() as d:
-            log = tradelog.TradeLog(Path(d) / "t.db")
-            bot = FakeBot(FlattenReport("x"))
-            bot.daily = []
-
-            async def post_daily(text):
-                bot.daily.append(text)
-            bot.post_daily = post_daily
-            asyncio.run(daily_report(bot, "2026-11-19", trade_log=log)("summary text"))
-            self.assertEqual([(r["bot"], r["text"]) for r in log.reports("2026-11-19")], [("orb", "summary text")])
-            self.assertEqual(bot.daily, [])                         # not posted by the bot itself
-            asyncio.run(daily_report(bot, "2026-11-19", trade_log=log)("rerun"))   # a rerun replaces it
-            self.assertEqual([r["text"] for r in log.reports("2026-11-19")], ["rerun"])
-            log.close()
-
-            class Broken:
-                def save_report(self, *a):
-                    raise RuntimeError("database down")
-            asyncio.run(daily_report(bot, "2026-11-19", trade_log=Broken())("fallback"))
-            self.assertEqual(bot.daily, ["fallback"])               # never lost
 
 
 class StatusTest(unittest.TestCase):
@@ -456,15 +366,9 @@ class IdleMessageTest(unittest.TestCase):
                 bot.idle_channel = idle_channel
                 did = [await bot.idle_check(et(9, 0)), await bot.idle_check(et(9, 1))]
                 did.append(await bot.idle_check(et(10, 0)))          # the market opened: new line, same message
-                run = log.start_run("orb", "live", {}, date_from=DAY.isoformat(), date_to=DAY.isoformat())
-                log.db.execute("INSERT INTO signals (run_id, strategy, source, date, symbol, status, entry, stop,"
-                               " target, created_at) VALUES (?, 'orb', 'live', ?, 'TSLA', 'pass', 100, 98, 104, 'x')",
-                               (run, DAY.isoformat()))
-                sid = log.db.execute("SELECT max(id) FROM signals").fetchone()[0]
-                log.add_order(sid, "c1", "TSLA", 10, 100, 98, 104)
-                log.update_order("c1", status="submitted")
+                log.set_fleet("numbers:swing", json.dumps({"open": 1}))          # Swing opens a trade
                 did += [await bot.idle_check(et(10, 5)), await bot.idle_check(et(10, 6))]
-                log.update_order("c1", status="closed")
+                log.set_fleet("numbers:swing", json.dumps({"open": 0}))          # and closes it
                 did.append(await bot.idle_check(et(11, 0)))
                 return did
             did = asyncio.run(go())
@@ -496,38 +400,6 @@ class UnpingTest(unittest.TestCase):
             HeadBotTest().run_summary(log, [et(16, 30)])
             cmds = log.pending_commands("orb")
             self.assertEqual([(c["command"], c["note"]) for c in cmds], [("unping", DAY.isoformat())])
-            log.close()
-
-    def test_the_bot_takes_the_mention_off_its_own_cards(self):
-        from app.__main__ import run_fleet_command
-        from app.livecards import LiveCards
-        with tempfile.TemporaryDirectory() as d:
-            log = tradelog.TradeLog(Path(d) / "t.db")
-            ch = FakeChannel()
-            run = log.start_run("orb", "live", {}, date_from=DAY.isoformat(), date_to=DAY.isoformat())
-            for sym in ("TSLA", "AMD"):
-                log.db.execute("INSERT INTO signals (run_id, strategy, source, date, symbol, status, entry, stop,"
-                               " target, created_at) VALUES (?, 'orb', 'live', ?, ?, 'pass', 100, 98, 104, 'x')",
-                               (run, DAY.isoformat(), sym))
-                sid = log.db.execute("SELECT max(id) FROM signals").fetchone()[0]
-                msg = FakeMsg(f"<@2> ✅ **{sym}** target hit")
-                ch.sent.append(msg)
-                log.add_order(sid, sym, sym, 10, 100, 98, 104)
-                log.update_order(sym, status="closed", closed_card_message_id=str(msg.id))
-            bot = mock.Mock()
-            lc = LiveCards(bot, log, None, {}, live_channel=5, closed_channel=6)
-
-            async def channel(cid):
-                return ch
-            lc._channel = channel
-            bot.cards = lc
-            self.assertEqual(asyncio.run(run_fleet_command(bot, "unping", DAY.isoformat())),
-                             "took the @mention off 2 cards")
-            self.assertEqual([m.content for m in ch.sent], ["✅ **TSLA** target hit", "✅ **AMD** target hit"])
-            self.assertEqual(asyncio.run(run_fleet_command(bot, "unping", DAY.isoformat())),
-                             "took the @mention off 0 cards")
-            self.assertEqual(asyncio.run(run_fleet_command(FakeBot(None), "unping", DAY.isoformat())),
-                             "no closed-trade cards")
             log.close()
 
 

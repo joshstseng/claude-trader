@@ -7,7 +7,7 @@ from app.research.data import D
 from app.research.experiments.longmkt import wants
 from app.settings import _read_json
 from app import paths, vix as V
-from app.strategies import BRAINS, bumi
+from app.strategies import bumi
 from types import SimpleNamespace
 
 S = _read_json(paths.STRATEGY_CONFIG_DIR / "bumi.json")
@@ -62,9 +62,6 @@ class Rules(unittest.TestCase):
                 self.assertEqual(p["targets"], {})
                 return
         self.fail("no new-signal case found")
-
-    def test_stays_out_of_the_day_trading_brains(self):
-        self.assertNotIn("bumi", BRAINS)
 
 
 class Vix(unittest.TestCase):

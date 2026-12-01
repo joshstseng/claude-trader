@@ -8,7 +8,7 @@ from app import paths
 
 
 class BotTag(logging.Filter):
-    """Adds the running bot's tag (e.g. ORB) to every log line as %(bot)s."""
+    """Adds the running bot's tag (e.g. SWING) to every log line as %(bot)s."""
 
     def filter(self, record: logging.LogRecord) -> bool:
         from app.strategies import tag
@@ -33,9 +33,8 @@ def setup(level: int = logging.INFO) -> None:
     root.setLevel(level)
     try:                                       # Ask Uri, stage 2: recent warnings and errors in the shared database
         from app import errorlog, tradelog
-        import os
         if tradelog.database_url():
-            errorlog.install("head" if paths.IS_HEAD else (os.environ.get("STRATEGY", "orb").strip().lower() or "orb"))
+            errorlog.install(paths.BOT_ID)
     except Exception:  # noqa: BLE001 - logging must work even if this doesn't
         pass
     logging.getLogger("discord").setLevel(logging.WARNING)

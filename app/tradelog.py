@@ -1,13 +1,8 @@
-"""The trade log: one SQLite file (data/tradelog.db) that live days, replays and backtests all write to.
+"""The shared database (Postgres on Railway, SQLite locally and in tests): heartbeats, fleet settings and commands, bot
+reports, and backtest runs (each with a snapshot of its settings and the git commit, so any two runs can be compared).
 
-    runs       one batch of signals made with the same settings: a live day, a replay, a backtest
-    signals    one triggered breakout and its full plan (entry, stop, target, size, risk, odds)
-    alerts     whether a signal was sent to Discord, or held back and why
-    responses  your button taps
-    outcomes   what each signal did after the close (target / stop / flat), in R and dollars
-
-Every run and signal carries `strategy` (e.g. "orb") and `source` ("live" / "replay" / "backtest"),
-and every run stores a snapshot of its settings and the git commit, so any two runs can be compared.
+Orbi (the ORB bot, retired 2026-12-01) also wrote signals, alerts, responses, outcomes, orders and order_events. Those
+tables stay in the schema so its history is kept; nothing writes to them any more.
 """
 
 from __future__ import annotations
@@ -17,11 +12,9 @@ import sqlite3
 import subprocess
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
-from typing import Any, Iterable
+from typing import Any
 
 from app import paths
-from app.outcomes import Outcome
-from app.pipeline import SignalResult
 
 DEFAULT_DB = paths.DATA_DIR / "tradelog.db"
 SOURCES = ("live", "replay", "backtest")
@@ -205,12 +198,6 @@ def code_version() -> str | None:
         return None
 
 
-def is_signal(result: SignalResult) -> bool:
-    """True once the entry triggered. 'waiting' / 'expired' checks are not signals, and neither is a
-    chart the live scan's filters skip (price floor, missing bar)."""
-    return (result.entry or {}).get("status") == "triggered" and result.status != "skipped"
-
-
 def _f(x: Any) -> float | None:
     return None if x is None else float(x)
 
@@ -370,103 +357,10 @@ class TradeLog:
         self.db.execute("UPDATE runs SET finished_at = ? WHERE id = ?", (_now(), run_id))
         self.db.commit()
 
-    def find_day_run(self, strategy: str, source: str, day: str) -> sqlite3.Row | None:
-        """The latest run for one day (a live day resumes it after a restart)."""
-        return self.db.execute(
-            "SELECT * FROM runs WHERE strategy = ? AND source = ? AND date_from = ? AND date_to = ?"
-            " ORDER BY id DESC LIMIT 1", (strategy, source, day, day)).fetchone()
-
     def run(self, run_id: int) -> sqlite3.Row | None:
         return self.db.execute("SELECT * FROM runs WHERE id = ?", (run_id,)).fetchone()
 
     # --------------------------------------------------------------- signals
-
-    def record_signal(self, run_id: int, result: SignalResult) -> int:
-        """Save a triggered signal and its plan. A rerun of the same signal in the same run replaces it."""
-        if not is_signal(result):
-            raise ValueError(f"{result.symbol} did not trigger ({result.status}); not a signal")
-        run = self.run(run_id)
-        if run is None:
-            raise ValueError(f"no run {run_id}")
-        if run["strategy"] != result.strategy:
-            raise ValueError(f"run {run_id} is {run['strategy']!r}, signal is {result.strategy!r}")
-
-        e = result.entry or {}
-        trig = e.get("trigger") or {}
-        orng = e.get("opening_range") or {}
-        plan = result.plan or {}
-        order = result.order or {}
-        risk = result.risk or {}
-        tm = result.data("timemachine") or {}
-        mc = tm.get("mc") or {}
-
-        row = {
-            "run_id": run_id, "strategy": result.strategy, "source": run["source"],
-            "date": result.date, "symbol": result.symbol, "status": result.status,
-            "reason": result.reason or None,
-            "trigger_time": trig.get("close_time"), "trigger_price": _f(trig.get("price")),
-            "or_high": _f(orng.get("high")), "or_low": _f(orng.get("low")),
-            "volume_x": _f(trig.get("volume_x")),
-            "entry": _f(plan.get("entry")), "stop": _f(plan.get("stop")),
-            "target": _f(plan.get("target")), "target_r": _f(plan.get("target_r")),
-            "risk_per_share": _f(plan.get("risk_per_share")),
-            "qty": int(order["qty"]) if order.get("qty") else None,
-            "max_loss": _f(risk.get("max_loss") or (order.get("plan") or {}).get("max_loss")),
-            "risk_verdict": risk.get("verdict"),
-            "risk_reasons": json.dumps(risk.get("reasons", [])) if risk else None,
-            "tm_p_target": _f(mc.get("p_target")), "tm_p_stop": _f(mc.get("p_stop")),
-            "tm_p_neither": _f(mc.get("p_neither")), "tm_avg_r": _f(mc.get("avg_R")),
-            "tm_verdict": tm.get("verdict"),
-            "folder": str(result.folder) if result.folder else None,
-            "created_at": _now(),
-        }
-        cols = ", ".join(row)
-        marks = ", ".join("?" for _ in row)
-        updates = ", ".join(f"{c} = excluded.{c}" for c in row if c not in ("run_id", "date", "symbol"))
-        self.db.execute(
-            f"INSERT INTO signals ({cols}) VALUES ({marks}) "
-            f"ON CONFLICT (run_id, date, symbol) DO UPDATE SET {updates}",
-            tuple(row.values()))
-        self.db.commit()
-        return self.db.execute(
-            "SELECT id FROM signals WHERE run_id = ? AND date = ? AND symbol = ?",
-            (run_id, result.date, result.symbol)).fetchone()["id"]
-
-    def save_backtest(self, run_id: int, decisions: list) -> None:
-        """Bulk-save a backtest run: every signal (with its plan), whether it was alerted, whether it
-        was taken (as a 'took' response: the backtest approves every alert) and its outcome."""
-        run = self.run(run_id)
-        if run is None or run["source"] != "backtest":
-            raise ValueError(f"run {run_id} is not a backtest run")
-        now = _now()
-        cur = self.db.cursor()
-        for d in decisions:
-            s, o = d.signal, d.signal.outcome or {}
-            cur.execute(
-                "INSERT INTO signals (run_id, strategy, source, date, symbol, status, reason, trigger_time,"
-                " trigger_price, or_high, or_low, volume_x, entry, stop, target, target_r, risk_per_share, qty,"
-                " max_loss, risk_verdict, risk_reasons, created_at)"
-                " VALUES (?, ?, 'backtest', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-                (run_id, run["strategy"], s.day, s.symbol, s.status, s.reason or None, s.trigger_time,
-                 s.trigger_price, s.or_high, s.or_low, s.volume_x, s.entry, s.stop, s.target, s.target_r,
-                 s.risk_per_share, s.qty, s.max_loss,
-                 ("PASS" if d.taken else "BLOCK") if d.alerted else None,
-                 json.dumps([] if d.taken else [d.why]), now))
-            sid = cur.lastrowid
-            cur.execute("INSERT INTO alerts (signal_id, sent, held_reason, at) VALUES (?, ?, ?, ?)",
-                        (sid, int(d.alerted), None if d.alerted else d.why, now))
-            if d.taken:
-                cur.execute("INSERT INTO responses (signal_id, action, user_id, at) VALUES (?, 'took', 'backtest', ?)",
-                            (sid, now))
-            if o.get("result"):
-                cur.execute(
-                    "INSERT INTO outcomes (signal_id, result, exit_price, exit_time, r_multiple, pnl_usd, method,"
-                    " resolved_at, r_gross, cost_usd, mfe_r, mae_r, bars_held)"
-                    " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-                    (sid, o["result"], o.get("exit_price"), o.get("exit_time"), o.get("r_net"), o.get("pnl_usd"),
-                     o.get("method", ""), now, o.get("r_gross"), o.get("cost_usd"), o.get("mfe_r"),
-                     o.get("mae_r"), o.get("bars_held")))
-        self.db.commit()
 
     def runs(self, *, strategy: str | None = None, source: str | None = None) -> list[sqlite3.Row]:
         where, args = [], []
@@ -477,222 +371,8 @@ class TradeLog:
         sql = "SELECT * FROM runs" + (" WHERE " + " AND ".join(where) if where else "") + " ORDER BY id"
         return self.db.execute(sql, args).fetchall()
 
-    def signal(self, signal_id: int) -> sqlite3.Row | None:
-        return self.db.execute("SELECT * FROM signals WHERE id = ?", (signal_id,)).fetchone()
-
-    def signals(self, *, strategy: str | None = None, source: str | None = None,
-                date: str | None = None, run_id: int | None = None) -> list[sqlite3.Row]:
-        where, args = [], []
-        for col, val in (("strategy", strategy), ("source", source), ("date", date), ("run_id", run_id)):
-            if val is not None:
-                where.append(f"{col} = ?")
-                args.append(val)
-        sql = "SELECT * FROM signals" + (" WHERE " + " AND ".join(where) if where else "")
-        return self.db.execute(sql + " ORDER BY date, trigger_time, symbol", args).fetchall()
-
-    # ---------------------------------------------------------------- alerts
-
-    def record_alert(self, signal_id: int, *, sent: bool, held_reason: str | None = None,
-                     channel_id: int | str | None = None, message_id: int | str | None = None) -> None:
-        if not sent and not held_reason:
-            raise ValueError("a held-back alert needs a reason")
-        self.db.execute(
-            "INSERT INTO alerts (signal_id, sent, held_reason, channel_id, message_id, at)"
-            " VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT (signal_id) DO UPDATE SET sent = excluded.sent,"
-            " held_reason = excluded.held_reason, channel_id = excluded.channel_id,"
-            " message_id = excluded.message_id, at = excluded.at",
-            (signal_id, int(sent), held_reason,
-             None if channel_id is None else str(channel_id),
-             None if message_id is None else str(message_id), _now()))
-        self.db.commit()
-
-    def alerts_sent(self, *, strategy: str, date: str, source: str = "live", run_id: int | None = None) -> int:
-        """How many alerts went out on a day. With run_id, only that run's (the daily cap counts per
-        run, so replaying the same day twice doesn't share one cap)."""
-        sql = ("SELECT COUNT(*) FROM alerts a JOIN signals s ON s.id = a.signal_id"
-               " WHERE a.sent = 1 AND s.strategy = ? AND s.date = ? AND s.source = ?")
-        args: list = [strategy, date, source]
-        if run_id is not None:
-            sql += " AND s.run_id = ?"
-            args.append(run_id)
-        return self.db.execute(sql, args).fetchone()[0]
-
-    def alert(self, signal_id: int) -> sqlite3.Row | None:
-        return self.db.execute("SELECT * FROM alerts WHERE signal_id = ?", (signal_id,)).fetchone()
-
-    # ------------------------------------------------------------- responses
-
-    def record_response(self, signal_id: int, action: str, user_id: int | str | None = None) -> None:
-        if action not in ("took", "skip"):
-            raise ValueError("action must be 'took' or 'skip'")
-        self.db.execute("INSERT INTO responses (signal_id, action, user_id, at) VALUES (?, ?, ?, ?)",
-                        (signal_id, action, None if user_id is None else str(user_id), _now()))
-        self.db.commit()
-
-    def latest_response(self, signal_id: int) -> sqlite3.Row | None:
-        """Your last tap counts (you can change your mind)."""
-        return self.db.execute("SELECT * FROM responses WHERE signal_id = ? ORDER BY id DESC LIMIT 1",
-                               (signal_id,)).fetchone()
-
-    # -------------------------------------------------------------- outcomes
-
-    def record_outcome(self, signal_id: int, *, result: str, method: str,
-                       exit_price: float | None = None, exit_time: str | None = None) -> None:
-        """R and dollars are worked out here from the signal's own plan, so every source counts the same way."""
-        sig = self.signal(signal_id)
-        if sig is None:
-            raise ValueError(f"no signal {signal_id}")
-        r_mult = pnl = None
-        if exit_price is not None and sig["entry"] is not None and sig["risk_per_share"]:
-            r_mult = round((exit_price - sig["entry"]) / sig["risk_per_share"], 3)
-            if sig["qty"]:
-                pnl = round((exit_price - sig["entry"]) * sig["qty"], 2)
-        self.db.execute(
-            "INSERT INTO outcomes (signal_id, result, exit_price, exit_time, r_multiple, pnl_usd, method,"
-            " resolved_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT (signal_id) DO UPDATE SET"
-            " result = excluded.result, exit_price = excluded.exit_price, exit_time = excluded.exit_time,"
-            " r_multiple = excluded.r_multiple, pnl_usd = excluded.pnl_usd, method = excluded.method,"
-            " resolved_at = excluded.resolved_at",
-            (signal_id, result, exit_price, exit_time, r_mult, pnl, method, _now()))
-        self.db.commit()
-
-    def save_outcome(self, signal_id: int, o: "Outcome") -> None:
-        """Save an outcome from app.outcomes.resolve (R and $ already include costs)."""
-        if self.signal(signal_id) is None:
-            raise ValueError(f"no signal {signal_id}")
-        self.db.execute(
-            "INSERT INTO outcomes (signal_id, result, exit_price, exit_time, r_multiple, pnl_usd, method,"
-            " resolved_at, r_gross, cost_usd, mfe_r, mae_r, bars_held)"
-            " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT (signal_id) DO UPDATE SET"
-            " result = excluded.result, exit_price = excluded.exit_price, exit_time = excluded.exit_time,"
-            " r_multiple = excluded.r_multiple, pnl_usd = excluded.pnl_usd, method = excluded.method,"
-            " resolved_at = excluded.resolved_at, r_gross = excluded.r_gross, cost_usd = excluded.cost_usd,"
-            " mfe_r = excluded.mfe_r, mae_r = excluded.mae_r, bars_held = excluded.bars_held",
-            (signal_id, o.result, o.exit_price, o.exit_time, o.r_net, o.pnl_usd, o.method, _now(),
-             o.r_gross, o.cost_usd, o.mfe_r, o.mae_r, o.bars_held))
-        self.db.commit()
-
-    # ---------------------------------------------------------------- orders (1b)
-
-    def add_order(self, signal_id: int, client_order_id: str, symbol: str, qty: int, limit_price: float,
-                  stop: float, target: float, *, broker_order_id: str | None = None,
-                  status: str = "submitted") -> int:
-        cur = self.db.execute(
-            "INSERT INTO orders (signal_id, client_order_id, broker_order_id, symbol, qty, limit_price, stop,"
-            " target, status, submitted_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-            (signal_id, client_order_id, broker_order_id, symbol, qty, limit_price, stop, target, status, _now()))
-        self.db.commit()
-        return cur.lastrowid
-
-    def update_order(self, client_order_id: str, **fields) -> None:
-        allowed = {"broker_order_id", "status", "filled_qty", "filled_price", "filled_at", "exit_reason",
-                   "exit_price", "exited_at", "pnl_usd", "note", "stop_order_id", "target_order_id",
-                   "entry_slippage", "exit_slippage", "stop", "target", "live_card_channel_id",
-                   "live_card_message_id", "closed_card_message_id"}
-        bad = set(fields) - allowed
-        if bad:
-            raise ValueError(f"unknown order fields {bad}")
-        if fields:
-            sets = ", ".join(f"{k} = ?" for k in fields)
-            self.db.execute(f"UPDATE orders SET {sets} WHERE client_order_id = ?",
-                            (*fields.values(), client_order_id))
-            self.db.commit()
-
-    def order_for_signal(self, signal_id: int) -> sqlite3.Row | None:
-        return self.db.execute("SELECT * FROM orders WHERE signal_id = ? ORDER BY id DESC LIMIT 1",
-                               (signal_id,)).fetchone()
-
-    def order(self, client_order_id: str) -> sqlite3.Row | None:
-        return self.db.execute("SELECT * FROM orders WHERE client_order_id = ?", (client_order_id,)).fetchone()
-
-    def open_orders(self, strategy: str | None = None) -> list[sqlite3.Row]:
-        """Live paper orders still waiting to fill or in a trade (one bot's, when strategy is given:
-        in the shared database every bot's orders sit side by side)."""
-        if strategy is None:
-            return self.db.execute("SELECT * FROM orders WHERE status IN ('submitted', 'partially_filled',"
-                                   " 'filled') ORDER BY id").fetchall()
-        return self.db.execute("SELECT o.* FROM orders o JOIN signals s ON s.id = o.signal_id WHERE s.strategy = ?"
-                               " AND o.status IN ('submitted', 'partially_filled', 'filled') ORDER BY o.id",
-                               (strategy,)).fetchall()
-
-    def add_event(self, client_order_id: str, kind: str, old=None, new=None, note: str | None = None) -> None:
-        self.db.execute("INSERT INTO trade_events (client_order_id, at, kind, old_value, new_value, note)"
-                        " VALUES (?, ?, ?, ?, ?, ?)", (client_order_id, _now(), kind, old, new, note))
-        self.db.commit()
-
-    def events(self, client_order_id: str) -> list[sqlite3.Row]:
-        return self.db.execute("SELECT * FROM trade_events WHERE client_order_id = ? ORDER BY id",
-                               (client_order_id,)).fetchall()
-
-    def order_by_any_id(self, oid: str) -> tuple[sqlite3.Row, str] | None:
-        """An order row from Alpaca's ids: (row, "entry" | "stop" | "target")."""
-        for col, part in (("client_order_id", "entry"), ("broker_order_id", "entry"),
-                          ("stop_order_id", "stop"), ("target_order_id", "target")):
-            row = self.db.execute(f"SELECT * FROM orders WHERE {col} = ?", (oid,)).fetchone()
-            if row is not None:
-                return row, part
-        return None
-
-    def alert_at(self, signal_id: int) -> str | None:
-        a = self.alert(signal_id)
-        return a["at"] if a else None
-
-    def outcome(self, signal_id: int) -> sqlite3.Row | None:
-        return self.db.execute("SELECT * FROM outcomes WHERE signal_id = ?", (signal_id,)).fetchone()
-
-    def unresolved(self, *, strategy: str, date: str) -> list[sqlite3.Row]:
-        """Signals from a day that don't have an outcome yet (for the after-close step)."""
-        return self.db.execute(
-            "SELECT s.* FROM signals s LEFT JOIN outcomes o ON o.signal_id = s.id"
-            " WHERE s.strategy = ? AND s.date = ? AND o.signal_id IS NULL AND s.entry IS NOT NULL",
-            (strategy, date)).fetchall()
-
-
-def rows_as_dicts(rows: Iterable[sqlite3.Row]) -> list[dict]:
-    return [dict(r) for r in rows]
-
-
-# ------------------------------------------------------------- one-time move (2b.3)
-
 COPY_ORDER = ("runs", "signals", "alerts", "responses", "orders", "trade_events", "outcomes", "heartbeats",
               "fleet_settings")
-
-
-def migrate_sqlite_to_postgres(sqlite_path: Path, pg: "TradeLog") -> dict | None:
-    """Copy a bot's SQLite trade log into the (empty) shared Postgres, keeping every id, then keep
-    the SQLite file as a backup (renamed). Does nothing if there's no file or Postgres already has
-    runs. Returns {table: rows copied} when it copied."""
-    if pg.backend != "postgres" or not sqlite_path.exists():
-        return None
-    if pg.db.execute("SELECT COUNT(*) FROM runs").fetchone()[0]:
-        return None
-    src = sqlite3.connect(sqlite_path)
-    src.row_factory = sqlite3.Row
-    copied = {}
-    for table in COPY_ORDER:
-        try:
-            rows = src.execute(f"SELECT * FROM {table}").fetchall()
-        except sqlite3.OperationalError:
-            continue                                     # an older file without this table
-        if not rows:
-            copied[table] = 0
-            continue
-        cols = [c for c in rows[0].keys() if c in pg.db.columns(table)]
-        marks = ", ".join("?" for _ in cols)
-        for r in rows:
-            pg.db.execute(f"INSERT INTO {table} ({', '.join(cols)}) VALUES ({marks})", tuple(r[c] for c in cols))
-        copied[table] = len(rows)
-    for table in ID_SEQUENCED:
-        pg.db.execute(f"SELECT setval(pg_get_serial_sequence('{table}', 'id'), "
-                      f"COALESCE((SELECT MAX(id) FROM {table}), 0) + 1, false)")
-    src.close()
-    backup = sqlite_path.with_name(sqlite_path.name + ".moved-to-postgres")
-    sqlite_path.rename(backup)
-    for extra in ("-wal", "-shm"):
-        side = sqlite_path.with_name(sqlite_path.name + extra)
-        if side.exists():
-            side.rename(backup.with_name(backup.name + extra))
-    return copied
 
 
 ID_SEQUENCED = ("runs", "signals", "alerts", "responses", "orders", "trade_events")

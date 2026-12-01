@@ -1,1 +1,1 @@
-"""claude-trader: runs strategy bots (starting with the ORB bot) on top of day-trader-skill."""
+"""claude-trader: an autonomous paper-trading fleet: Swing and Bumi trade, Uri (the head bot) watches and answers."""

@@ -31,10 +31,10 @@ class SnapTest(unittest.TestCase):
         self.s["fills"] = {"mode": "close"}           # most tests check the at-the-close machinery
 
     def test_config_is_off_and_not_a_live_bot(self):
-        from app.strategies import KNOWN
+        from app.__main__ import BOTS
         self.assertFalse(S["enabled"])
         self.assertEqual(S["fills"]["mode"], "next_open")            # the default since 2026-11-20
-        self.assertNotIn("snap", KNOWN)                   # never started by the bot runner
+        self.assertNotIn("snap", BOTS)                    # never started by the bot runner
 
     def test_buys_a_dip_in_an_uptrend_and_sells_the_snap_back(self):
         closes = [100 + i * 0.5 for i in range(220)]       # a steady uptrend

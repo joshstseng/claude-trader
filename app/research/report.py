@@ -9,7 +9,7 @@ import json
 import os
 
 from app import settings, tradelog
-from app.backtest.run import DB, REPORTS
+from app.backtest.common import DB, REPORTS
 from app.research.evaluate import Trade, verdict
 
 
@@ -61,7 +61,7 @@ def record(strategy_id: str, title: str, label: str, trades: list[Trade], settin
         channel = settings.discord_backtests_channel()
         token = (os.environ.get("DISCORD_BOT_TOKEN_HEAD") or "").strip()
         if channel is not None and token:
-            from app.discord_bot import post_once
+            from app.discord_util import post_once
             cfg = dataclasses.replace(settings.discord_settings(), bot_token=token)
             asyncio.run(post_once(cfg, channel, [(text, None, None)], files=[REPORTS / f"run-{run_id}.md"]))
 
@@ -77,7 +77,7 @@ def repost(run_id: int, title: str, note: str, show_test: bool = True) -> None:
     settings.load_env()
     channel = settings.discord_backtests_channel()
     token = (os.environ.get("DISCORD_BOT_TOKEN_HEAD") or "").strip()
-    from app.discord_bot import post_once
+    from app.discord_util import post_once
     cfg = dataclasses.replace(settings.discord_settings(), bot_token=token)
     asyncio.run(post_once(cfg, channel, [(summary(run_id, title, doc["label"], trades, note, show_test), None, None)],
                           files=[REPORTS / f"run-{run_id}.md"]))

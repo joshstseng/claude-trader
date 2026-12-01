@@ -1,4 +1,4 @@
-"""Step 2b.2: storage is per bot. The ORB bot keeps the original layout; any other bot is separate."""
+"""Storage is per bot: each bot (swing, bumi, head) has its own folder; local scripts use the storage root."""
 
 import json
 import os
@@ -19,12 +19,11 @@ def layout(storage: str, strategy: str | None) -> dict:
     env["TRADER_STORAGE"] = storage
     if strategy is not None:
         env["STRATEGY"] = strategy
-    code = ("import json; from app import paths, strategies; from app.state import STATE_FILE; "
-            "from app.tradelog import DEFAULT_DB; from app.market import SCANNER_DIR; "
-            "from app.backtest import data, run; "
+    code = ("import json; from app import paths, strategies; "
+            "from app.tradelog import DEFAULT_DB; from app.backtest import common; "
             "print(json.dumps({'data': str(paths.DATA_DIR), 'runs': str(paths.RUNS_DIR), 'logs': str(paths.LOGS_DIR), "
-            "'tradelog': str(DEFAULT_DB), 'pause': str(STATE_FILE), 'bars': str(data.CACHE), "
-            "'stocks': str(SCANNER_DIR), 'backtests': str(run.DB), 'tag': strategies.tag()}))")
+            "'tradelog': str(DEFAULT_DB), 'shared': str(paths.SHARED_DATA_DIR), 'backtests': str(common.DB), "
+            "'tag': strategies.tag()}))")
     out = subprocess.run([sys.executable, "-c", code], cwd=REPO, env=env, capture_output=True, text=True, check=True)
     return json.loads(out.stdout.strip().splitlines()[-1])
 
@@ -37,31 +36,28 @@ class BotStorageTest(unittest.TestCase):
     def tearDown(self):
         self.tmp.cleanup()
 
-    def test_orb_keeps_the_original_layout(self):
-        """What the live ORB bot on Railway has always used (/data/data/tradelog.db, …)."""
-        for strategy in (None, "orb"):
-            L = layout(self.s, strategy)
-            self.assertEqual(L["tradelog"], f"{self.s}/data/tradelog.db")
-            self.assertEqual(L["pause"], f"{self.s}/data/state.json")
-            self.assertEqual((L["runs"], L["logs"]), (f"{self.s}/runs", f"{self.s}/logs"))
-            self.assertEqual(L["tag"], "ORB")
+    def test_local_scripts_use_the_storage_root(self):
+        L = layout(self.s, None)
+        self.assertEqual(L["tradelog"], f"{self.s}/data/tradelog.db")
+        self.assertEqual((L["runs"], L["logs"]), (f"{self.s}/runs", f"{self.s}/logs"))
+        self.assertEqual(L["tag"], "LOCAL")
 
-    def test_another_bot_has_its_own_folder(self):
-        L = layout(self.s, "demo")
-        self.assertEqual(L["tradelog"], f"{self.s}/bots/demo/data/tradelog.db")
-        self.assertEqual(L["pause"], f"{self.s}/bots/demo/data/state.json")
-        self.assertEqual((L["runs"], L["logs"]), (f"{self.s}/bots/demo/runs", f"{self.s}/bots/demo/logs"))
-        self.assertEqual(L["tag"], "DEMO")
+    def test_each_bot_has_its_own_folder(self):
+        for bot in ("swing", "bumi"):
+            L = layout(self.s, bot)
+            self.assertEqual(L["data"], f"{self.s}/bots/{bot}/data")
+            self.assertEqual((L["runs"], L["logs"]), (f"{self.s}/bots/{bot}/runs", f"{self.s}/bots/{bot}/logs"))
+            self.assertEqual(L["tag"], bot.upper())
 
     def test_market_data_and_backtests_are_shared(self):
-        orb, demo = layout(self.s, "orb"), layout(self.s, "demo")
-        for k in ("bars", "stocks", "backtests"):
-            self.assertEqual(orb[k], demo[k])
-        self.assertEqual(orb["bars"], f"{self.s}/data/bars")
+        a, b = layout(self.s, "swing"), layout(self.s, "bumi")
+        for k in ("shared", "backtests"):
+            self.assertEqual(a[k], b[k])
+        self.assertEqual(a["backtests"], f"{self.s}/data/backtests.db")
 
     def test_bot_dir(self):
-        self.assertEqual(paths.bot_dir("orb"), paths.STORAGE_DIR)
-        self.assertEqual(paths.bot_dir("vwap"), paths.STORAGE_DIR / "bots" / "vwap")
+        self.assertEqual(paths.bot_dir("local"), paths.STORAGE_DIR)
+        self.assertEqual(paths.bot_dir("swing"), paths.STORAGE_DIR / "bots" / "swing")
 
 
 if __name__ == "__main__":

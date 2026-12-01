@@ -28,7 +28,7 @@ def bar_rows(data_client, sym: str, start: datetime, end: datetime | None, feed)
 async def unping_cards(ch, trades: list[dict], day: str) -> int:
     """Take the @mention off one day's closed cards after Uri's summary. Editing never pings again."""
     import discord
-    from app.discord_bot import MENTION_RE
+    from app.discord_util import MENTION_RE
     n = 0
     for t in trades:
         if t["day"] != day or not t.get("closed_card"):

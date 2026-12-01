@@ -1,4 +1,4 @@
-"""Swing v1.1's intraday routine, a separate bot from Bumi and Orbi. app/swing_run.py runs it.
+"""Swing v1.1's intraday routine, a separate bot from Bumi. app/swing_run.py runs it.
 
     from 9:00 AM ET   read prior sessions and save today's context
     during the day    process each completed 5-minute bar once, then trade toward Swing v1.1's wanted position
@@ -274,7 +274,7 @@ def live_ping(lot: dict, sym: str, owner_id: int) -> str:
 
 
 def closed_message(t: dict, sym: str, owner_id: int) -> tuple[str, str, int]:
-    """(message with the @mention and headline, embed body, color), laid out like Orbi's closed cards."""
+    """(message with the @mention and headline, embed body, color), the closed-trade card."""
     icon = "✅" if t["pnl"] > 0 else "❌" if t["pnl"] < 0 else "➖"
     name = "LONG" if t["side"] > 0 else "SHORT"
     pct = t["side"] * (t["exit"] / t["entry"] - 1) * 100

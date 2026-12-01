@@ -26,8 +26,11 @@ class D:                       # one bar
 
 
 def _client():
-    from app.marketdata import _client as c
-    return c()
+    from alpaca.data.historical import StockHistoricalDataClient
+    from app import settings
+    settings.load_env()
+    a = settings.alpaca_settings()
+    return StockHistoricalDataClient(a.api_key, a.secret_key)
 
 
 def daily(sym: str, start: date = date(2016, 1, 1), end: date = date(2026, 11, 19), fetch: bool = True,

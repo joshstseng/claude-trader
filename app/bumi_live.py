@@ -1,4 +1,4 @@
-"""Bumi's multi-day routine (Step 4). Separate from Orbi's day-trading code; app/bumi_run.py runs it.
+"""Bumi's multi-day routine (Step 4). app/bumi_run.py runs it.
 
     after the close   decide: read final bars and VIX, save tomorrow's plan and orders. Never sends anything
     about 9:00 AM ET  send: market-on-open orders, paper mode only, once per plan

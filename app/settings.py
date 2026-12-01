@@ -111,11 +111,6 @@ def discord_backtests_channel() -> int | None:
         raise SettingsError("DISCORD_CHANNEL_BACKTESTS should be a number (a Discord channel ID).") from None
 
 
-def sec_user_agent() -> str | None:
-    """Optional: without it the news step skips SEC filings (the skill says so)."""
-    return os.environ.get("SEC_USER_AGENT", "").strip() or None
-
-
 def _read_json(path: Path) -> dict:
     try:
         with open(path) as f:
@@ -124,11 +119,3 @@ def _read_json(path: Path) -> dict:
         raise SettingsError(f"Missing settings file: {path}") from None
     except json.JSONDecodeError as e:
         raise SettingsError(f"{path} is not valid JSON: {e}") from None
-
-
-def risk_rules(config_dir: Path = paths.CONFIG_DIR) -> dict:
-    """Shared risk rules, in the same shape as day-trader-skill's trader/config.json."""
-    rules = _read_json(config_dir / "risk.json")
-    if rules.get("paper") is not True:
-        raise SettingsError('config/risk.json must have "paper": true until Step 5 of the roadmap.')
-    return rules

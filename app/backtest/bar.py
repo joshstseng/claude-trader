@@ -21,7 +21,7 @@ from pathlib import Path
 from app import paths, settings, tradelog
 from app.backtest import histdata
 from app.backtest.mrs import _day, _r2, _usd, to_bars
-from app.backtest.run import DB, REPORTS, apply_overrides
+from app.backtest.common import DB, REPORTS, apply_overrides
 from app.strategies import bar
 
 HISTORY = timedelta(days=5)          # 15m and 1h structure before each morning
@@ -195,7 +195,7 @@ def post(run_id: int, reports: Path = REPORTS) -> bool:
     channel = settings.discord_backtests_channel()
     if channel is None:
         return False
-    from app.discord_bot import post_once
+    from app.discord_util import post_once
     doc = json.loads((reports / f"run-{run_id}.json").read_text())
     cfg = settings.discord_settings()
     token = (os.environ.get("DISCORD_BOT_TOKEN_BAR") or os.environ.get("DISCORD_BOT_TOKEN_HEAD") or "").strip()

@@ -25,7 +25,7 @@ from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 
 from app import paths, settings, tradelog
-from app.backtest.run import DB, REPORTS, apply_overrides
+from app.backtest.common import DB, REPORTS, apply_overrides
 from app.strategies import mrs
 
 log = logging.getLogger(__name__)
@@ -348,7 +348,7 @@ def post(run_id: int, reports: Path = REPORTS) -> bool:
     channel = settings.discord_backtests_channel()
     if channel is None:
         return False
-    from app.discord_bot import post_once
+    from app.discord_util import post_once
     doc = json.loads((reports / f"run-{run_id}.json").read_text())
     cfg = settings.discord_settings()
     token = (os.environ.get("DISCORD_BOT_TOKEN_HEAD") or os.environ.get("DISCORD_BOT_TOKEN_MRS") or "").strip()

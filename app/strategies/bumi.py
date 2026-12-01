@@ -1,6 +1,6 @@
 """Bumi (strategy id bumi): buys fearful dips in the big index ETFs through their 2x funds, and holds QQQ in calm
 markets. Daily bars; every decision is made after the close and traded at the next open. Runs through app/bumi_run.py,
-not app.strategies.BRAINS, because it holds for days (plans/bumi-setup.md).
+its own routine, because it holds for days (plans/bumi-setup.md).
 
     dip entry  VIX above 20, the ETF above its 200-day average, and 2-day RSI under 10 or IBS under 0.1
     dip trade  25% of the account in the ETF's 2x fund (QLD, SSO, UWM, DDM)

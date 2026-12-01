@@ -8,7 +8,7 @@ What it does:
     fleet summary   the only post in #daily-summary: after the close, once every bot has handed in its
                     report (or by 5:00 PM ET), one line per bot, with each bot's full summary in a thread
     /status [bot]   all (default): every bot alive?, paused?, today's numbers, money at risk;
-                    a bot's name (e.g. Orbi, Uri): that bot's own status
+                    a bot's name (e.g. Swing, Uri): that bot's own status
     /pause-all      sets the shared global pause (every bot reads it before an alert or an order)
     /resume-all     lifts it (a bot's own /pause stays as it was)
     /flatten-all    global pause + a "flatten" command in the shared database; each bot closes its own
@@ -39,7 +39,7 @@ import time
 from dataclasses import dataclass
 from datetime import date, datetime, time as dtime, timedelta, timezone
 
-from app import costs, market, settings, tradelog
+from app import market, settings, tradelog
 
 log = logging.getLogger(__name__)
 NY = market.NY
@@ -90,7 +90,7 @@ def head_settings() -> HeadSettings:
 
 # ------------------------------------------------------------------------ helpers
 
-NAMES: dict[str, str] = {}      # bot id -> its Discord name (from the heartbeats), e.g. orb -> Orbi
+NAMES: dict[str, str] = {}      # bot id -> its Discord name (from the heartbeats), e.g. swing -> Swing v1.1
 INSTANCE = (os.environ.get("RAILWAY_DEPLOYMENT_ID") or f"pid{os.getpid()}")[:12]
 
 
@@ -113,7 +113,7 @@ def learn_names(beats) -> None:
 
 
 def find_bot(beats, query: str) -> str | None:
-    """'Orbi', 'orb', 'ORB bot', 'Uri', 'head' -> the bot id; 'all' -> 'all'; None if unknown."""
+    """'Swing', 'swing', 'SWING bot', 'Uri', 'head' -> the bot id; 'all' -> 'all'; None if unknown."""
     q = (query or "all").strip().lower()
     if q in ("all", "fleet", "*"):
         return "all"
@@ -260,11 +260,8 @@ def head_watchdog() -> Watchdog:
 # ------------------------------------------------------------------------ fleet numbers
 
 def fleet_bots(trade_log: tradelog.TradeLog, now: datetime, day: str | None = None) -> list[str]:
-    """Every trading bot: heartbeats from the last few days, plus any with live signals on `day`."""
+    """Every trading bot with a heartbeat in the last few days (day: kept for callers; unused)."""
     bots = {r["bot"] for r in active_beats(trade_log) if r["bot"] != HEAD and age_s(r, now) <= RECENT_DAYS * 86400}
-    if day:
-        bots |= {r["strategy"] for r in trade_log.db.execute(
-            "SELECT DISTINCT strategy FROM signals WHERE source = 'live' AND date = ?", (day,)).fetchall()}
     return sorted(bots - set(RETIRED))
 
 
@@ -285,29 +282,8 @@ def own_ledger_numbers(trade_log: tradelog.TradeLog, bot: str, day: str) -> dict
 
 
 def bot_numbers(trade_log: tradelog.TradeLog, bot: str, day: str) -> dict:
-    if bot in OWN_LEDGER_BOTS:
-        return own_ledger_numbers(trade_log, bot, day)
-    sigs = trade_log.db.execute("SELECT COUNT(*) FROM signals WHERE strategy = ? AND source = 'live' AND date = ?",
-                                (bot, day)).fetchone()[0]
-    alerts = trade_log.db.execute(
-        "SELECT COUNT(*) FROM alerts a JOIN signals s ON s.id = a.signal_id WHERE s.strategy = ? AND"
-        " s.source = 'live' AND s.date = ? AND a.sent = 1", (bot, day)).fetchone()[0]
-    today = costs.paper_trades(trade_log, day, strategy=bot)
-    every = costs.running(costs.paper_trades(trade_log, strategy=bot))
-    closed = [t for t in today if t["closed"]]
-    risk = 0.0
-    open_ = trade_log.open_orders(strategy=bot)
-    for o in open_:
-        price = o["filled_price"] if o["filled_qty"] else o["limit_price"]
-        qty = o["filled_qty"] or o["qty"]
-        if price is not None and o["stop"] is not None:
-            risk += max(price - o["stop"], 0) * qty
-    return {"bot": bot, "signals": int(sigs), "alerts": int(alerts),
-            "orders": sum(1 for t in today if t["status"] != "rejected"),
-            "filled": sum(1 for t in today if t["filled_qty"]), "closed": len(closed),
-            "wins": sum(1 for t in closed if (t["pnl_usd"] or 0) > 0),
-            "day_pnl": sum(t["pnl_usd"] or 0 for t in closed), "all_time": every["total"],
-            "all_trades": every["trades"], "open": len(open_), "at_risk": risk}
+    """A bot's numbers for `day`, from the numbers:<bot> it publishes (every trading bot keeps its own ledger)."""
+    return own_ledger_numbers(trade_log, bot, day)
 
 
 def chunks(text: str, limit: int = 1900) -> list[str]:
@@ -474,8 +450,7 @@ def summary_text(nums: list[dict], day: str, paused: bool, missing: list[str] | 
                   else "no closed trades")
         held = ((f" · {n['open']} held overnight" if n.get("swing") else f" · ⚠️ {n['open']} still open")
                 if n["open"] else "")
-        activity = [] if n["bot"] in OWN_LEDGER_BOTS else [count(n["signals"], "signal"), count(n["alerts"], "alert")]
-        activity += [count(n["orders"], "order"), f"all-time {_usd(n['all_time'])}"]
+        activity = [count(n["orders"], "order"), f"all-time {_usd(n['all_time'])}"]
         blocks.append(f"**{bot_name(n['bot'])}** · {result}{held}\n-# {' · '.join(activity)}")
     if len(nums) > 1:
         blocks.append(f"**Fleet today {_usd(sum(n['day_pnl'] for n in nums))}** · all-time "
@@ -510,7 +485,7 @@ def status_text(trade_log: tradelog.TradeLog, now: datetime, session: market.Ses
         v = vers.get(bot, {}).get("sha")
         alive += f" · code `{v}`" + (" ⚠️ behind" if v and latest and v != latest else "") if v else ""
         lines.append(f"**{bot_name(bot)}** {alive}\n"
-                     f"  today: {n['signals']} signals · {n['alerts']} alerts · {n['orders']} orders · "
+                     f"  today: {n['orders']} orders · "
                      f"closed {_usd(n['day_pnl'])} · open {n['open']} (at risk ${n['at_risk']:,.2f})")
     lines.append(f"**Money at risk across bots: ${total_risk:,.2f}** (loss if every open trade hit its stop)")
     return "\n".join(lines)[:1990]
@@ -906,8 +881,7 @@ def make_head_bot(cfg: HeadSettings, trade_log: tradelog.TradeLog, calendar):
                 return None
             if await asyncio.to_thread(self.log.fleet, "head_instance") not in (None, INSTANCE):
                 return None                                    # a newer copy of the head owns the message
-            busy = bool(await asyncio.to_thread(self.log.open_orders)) or any(
-                [(await asyncio.to_thread(own_ledger, self.log, b)).get("open", 0) for b in OWN_LEDGER_BOTS])
+            busy = any([(await asyncio.to_thread(own_ledger, self.log, b)).get("open", 0) for b in OWN_LEDGER_BOTS])
             state = json.loads(await asyncio.to_thread(self.log.fleet, "head_idle") or "{}")
             ch = await self.idle_channel()
             if self._idle_msg is None and state.get("msg"):    # after a restart: pick the message back up
@@ -1124,7 +1098,7 @@ def make_head_bot(cfg: HeadSettings, trade_log: tradelog.TradeLog, calendar):
 # ------------------------------------------------------------------------ running it
 
 async def _live(cfg: HeadSettings, trade_log: tradelog.TradeLog) -> None:
-    from app.discord_bot import DiscordErrorHandler
+    from app.discord_util import DiscordErrorHandler
     bot = make_head_bot(cfg, trade_log, market.SkillCalendar())
     logging.getLogger().addHandler(DiscordErrorHandler(bot))
     loop = asyncio.get_running_loop()
