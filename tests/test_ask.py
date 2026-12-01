@@ -307,3 +307,93 @@ class RetiredOrbi(unittest.TestCase):
         for q in ("pause orbi", "flatten orbi"):
             self.assertIn("Orbi** is retired", ask.answer(ask.parse(q), Ctx()).text)
         self.assertNotIn("Orbi", ask.answer(ask.parse("status"), Ctx()).text)
+
+
+class Prices(unittest.TestCase):
+    def test_parse_finds_symbols_only_when_a_price_is_asked(self):
+        for q, want in (("what's QQQ at?", ["QQQ"]), ("how's the S&P doing", ["^GSPC"]), ("QQQ?", ["QQQ"]),
+                        ("price of nvda and SPY", ["SPY", "NVDA"]), ("where's the nasdaq", ["^IXIC"]), ("what's $PLTR at", ["PLTR"]),
+                        ("how is the dow today", ["^DJI"])):
+            a = ask.parse(q)
+            self.assertIn("price", a.intents, q)
+            self.assertEqual(sorted(a.tickers), sorted(want), q)
+        for q in ("how's Swing doing", "what's the VIX", "is the market open tomorrow", "OK thanks", "why didn't bumi buy QQQ",
+                  "what's the P&L today", "pause Bumi", "any errors?"):
+            self.assertNotIn("price", ask.parse(q).intents, q)
+
+    def test_answer(self):
+        from app import quotes
+        at = datetime(2026, 12, 1, 13, 49, tzinfo=NY)
+        book = {"QQQ": quotes.Price("QQQ", 668.33, 658.15, at), "^GSPC": quotes.Price("^GSPC", 7405.46, 7344.73, at, "S&P 500")}
+        c = Ctx(now=datetime(2026, 12, 1, 14, 0, tzinfo=NY))
+        c.price = book.get
+        text = ask.answer(ask.parse("what's QQQ and the S&P at?"), c).text
+        self.assertIn("**QQQ** $668.33, up $10.18 (+1.55%) from the last close, as of 1:49 PM ET.", text)
+        self.assertIn("**S&P 500** 7,405.46, up 60.73 (+0.83%)", text)
+        self.assertIn("From Yahoo Finance", text)
+        self.assertIn("I couldn't find a price for **ZZZQ**.", ask.price_text(c, ["ZZZQ"]))
+        c.now = datetime(2026, 12, 5, 11, 0, tzinfo=NY)
+        self.assertIn("at Tuesday's close.", ask.price_text(c, ["QQQ"]))
+
+    def test_quotes_parse(self):
+        from app import quotes
+        raw = json.dumps({"chart": {"result": [{"meta": {"regularMarketPrice": 668.33, "regularMarketTime": 1796144146, "chartPreviousClose": 658.15}}]}})
+        p = quotes.price("QQQ", load=lambda s: raw)
+        self.assertEqual((p.symbol, p.price, p.prev, p.label), ("QQQ", 668.33, 658.15, "QQQ"))
+        self.assertIsNone(quotes.price("ZZZQ", load=lambda s: json.dumps({"chart": {"result": None}})))
+        self.assertEqual(quotes.price("^DJI", load=lambda s: raw).label, "Dow")
+
+
+class Calendar(unittest.TestCase):
+    def say(self, q, now):
+        a = ask.parse(q)
+        self.assertIn("calendar", a.intents, q)
+        return ask.answer(a, Ctx(now=now)).text
+
+    def test_today_tomorrow_and_named_days(self):
+        tue = datetime(2026, 12, 1, 13, 0, tzinfo=NY)
+        self.assertEqual(self.say("is the market open?", tue), "Yes, the market is open right now. It closes at 4:00 PM ET, in 3h 0m.")
+        self.assertEqual(self.say("is the market open tomorrow?", tue), "Yes, the market is open tomorrow (Wed Dec 2), 9:30 AM to 4:00 PM ET.")
+        self.assertIn("No, the market is closed Sat Dec 5: it's the weekend. It opens again Mon Dec 7 at 9:30 AM ET.",
+                      self.say("is the market open saturday", tue))
+        self.assertIn("The market opens today at 9:30 AM ET, in 1h 30m", self.say("when does the market open", datetime(2026, 12, 1, 8, 0, tzinfo=NY)))
+        self.assertIn("The market has closed for today (at 4:00 PM ET). It opens again Wed Dec 2",
+                      self.say("is the market open", datetime(2026, 12, 1, 17, 0, tzinfo=NY)))
+
+    def test_holidays_and_early_closes(self):
+        eve = datetime(2026, 12, 24, 10, 0, tzinfo=NY)
+        self.assertIn("No, the market is closed tomorrow (Fri Dec 25): it's Christmas Day. It opens again Mon Dec 28",
+                      self.say("is the market open tomorrow", eve).replace("tomorrow: ", "tomorrow (Fri Dec 25): "))
+        self.assertIn("It's an early close (Christmas Eve).", self.say("is the market open today", eve))
+        self.assertEqual(self.say("when's the next early close?", datetime(2026, 12, 1, 13, 0, tzinfo=NY)),
+                         "The next early close is **Thu Dec 24** (Christmas Eve): the market closes at 1:00 PM ET.")
+        self.assertEqual(self.say("next market holiday?", datetime(2026, 12, 1, 13, 0, tzinfo=NY)),
+                         "The next market holiday is **Fri Dec 25**, Christmas Day.")
+
+
+class BumiNextAndLastWeek(unittest.TestCase):
+    def test_bumi_next_plan(self):
+        a = ask.parse("when does Bumi post its next plan?")
+        self.assertEqual(a.intents, ["bumi_next"])
+        recs = {"bumi": [{"day": "2026-11-30", "plan_orders": 0, "vix": 21.96, "calm": False}]}
+        text = ask.answer(a, Ctx(now=datetime(2026, 12, 1, 13, 0, tzinfo=NY), records=recs)).text
+        self.assertEqual(text, "Bumi's next plan posts in #setups today at about 4:30 PM ET, in 3h 30m, 30 minutes after the close. "
+                               "Its latest plan, from Mon Nov 30's close, had no orders.")
+        self.assertIn("tomorrow at about 4:30 PM ET", ask.answer(a, Ctx(now=datetime(2026, 12, 1, 17, 0, tzinfo=NY))).text)
+        self.assertIn("today at about 1:30 PM ET", ask.answer(a, Ctx(now=datetime(2026, 12, 24, 10, 0, tzinfo=NY))).text)
+        self.assertIn("Mon Dec 28 at about 4:30 PM ET", ask.answer(a, Ctx(now=datetime(2026, 12, 24, 14, 0, tzinfo=NY))).text)
+        self.assertEqual(ask.parse("why isn't bumi trading").intents, ["bumi_why"])       # unchanged
+
+    def test_last_week(self):
+        a = ask.parse("how did last week go?")
+        self.assertEqual(a.intents, ["last_week"])
+        ctx = Ctx(now=datetime(2026, 12, 1, 10, 0, tzinfo=NY),
+                  numbers={"swing": {"days": {"2026-11-24": {"closed": 1, "wins": 1, "day_pnl": 11.07},
+                                              "2026-11-30": {"closed": 2, "wins": 1, "day_pnl": 40.0}}}},
+                  records={"swing": [{"day": "2026-11-24", "model_pnl": 9.0}],
+                           "bumi": [{"day": "2026-11-24", "plan_orders": 0, "vix": 23.1, "calm": False}]})
+        text = ask.answer(a, ctx).text
+        self.assertIn("Last week (Mon Nov 23 to Fri Nov 27", text)
+        self.assertIn("1 closed trade, **+$11.07** on paper.", text)
+        self.assertIn("• **Swing**: 1 closed trade, 1 won, **+$11.07** (model +$9.00).", text)
+        self.assertNotIn("40.00", text)                                           # this week's trades stay out

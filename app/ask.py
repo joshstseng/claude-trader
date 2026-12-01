@@ -35,6 +35,11 @@ INTENTS = [  # order matters only for the reply's layout
     ("errors", r"\b(errors?|anything\s+wrong|what'?s\s+wrong|problems?|issues?|broken|fail(ed|ing|ure)?|warnings?)\b"),
     ("versions", r"\b(versions?|deploy(ed|ment)?|which\s+code|commit)\b"),
     ("vix", r"\bvix\b|\bvolatility\s+index\b|\bfear\s+(index|gauge)\b"),
+    ("calendar", r"\b(market|markets|stock\s+market|nyse)\b[^.?!]*\b(open|opens|opening|closed|close|closes|closing|hours)\b|"
+                 r"\bearly\s+close|\bholidays?\b|\btrading\s+(day|hours)\b"),
+    ("bumi_next", r"\b(when|what\s+time)\b[^.?!]*\bbumi\b[^.?!]*\b(plan|post|posts|posting|decide|next)\b|"
+                  r"\bnext\s+(bumi\s+)?plan\b|\bbumi'?s\s+next\b"),
+    ("last_week", r"\b(last|previous|past)\s+week'?s?\b"),
 ]
 TARGET = r"(bumi|swing|orbi|all|everything|every\s+bot|the\s+bots|the\s+fleet|fleet)"
 COMMAND = re.compile(rf"\b(pause|resume|unpause|flatten|stop|halt|freeze|start|restart)\s+{TARGET}\b")
@@ -59,6 +64,7 @@ class Asked:
     period: str = "today"
     rundown: bool = False
     voice: str | None = None                        # "join", "leave" or "stop"
+    tickers: list[str] = field(default_factory=list)  # symbols asked about, e.g. ["QQQ", "^GSPC"]
 
 
 @dataclass
@@ -109,6 +115,38 @@ def voice_change(t: str) -> str | None:
     return None
 
 
+TICKER_STOP = {"I", "A", "VIX", "ET", "PM", "AM", "OK", "P", "L", "PNL", "USD", "UTC", "FYI", "AI", "ETF", "ETFS", "NYSE", "US",
+               "URI", "SWING", "BUMI", "ORBI", "NOW", "ETA", "LOL", "ASAP", "THE", "HI", "YO", "SIR", "IS", "IT", "DO", "MY",
+               "ALL", "AND", "OR", "TO", "OF", "IN", "ON", "AT", "UP", "DOWN", "WHAT", "HOW", "WHY", "WHO", "YES", "NO", "BTW",
+               "TBH", "IMO", "RSI", "IBS", "ATR", "SMA", "EMA", "ORB", "FVG", "DST", "EOD", "YTD", "MTD", "QTD", "CEO"}
+TICKER_WORDS = {r"\bs\s*&\s*p(\s*500)?\b|\bsp\s*500\b|\bspx\b": "^GSPC", r"\bnasdaq\s*100\b|\bndx\b": "^NDX",
+                r"\bnasdaq(?!\s*100)\b": "^IXIC", r"\bdow(\s+jones)?\b": "^DJI", r"\brussell(\s*2000)?\b": "^RUT",
+                r"\bbitcoin\b|\bbtc\b": "BTC-USD"}
+KNOWN_TICKERS = ("qqq", "spy", "iwm", "dia", "qld", "sso", "uwm", "ddm", "tqqq", "sqqq", "nvda", "aapl", "tsla", "msft", "amzn")
+PRICE = re.compile(r"\b(price|prices|priced|quote|quotes|trading|trade\s+at|worth|level|doing|at)\b|"
+                   r"\b(what'?s|whats|what\s+is|where'?s|where\s+is|how'?s|how\s+is|check|look\s+up)\b")
+
+
+def find_tickers(original: str) -> list[str]:
+    """Symbols in a message: $XYZ, an all-caps word (QQQ, NVDA), a few well-known ones in lower case, and index names
+    (S&P, Nasdaq, Dow, Russell)."""
+    raw = re.sub(r"<@!?\d+>", " ", original)
+    low = raw.lower().replace("’", "'")
+    out: list[str] = []
+    for rx, sym in TICKER_WORDS.items():
+        if re.search(rx, low):
+            out.append(sym)
+            raw = re.sub(rx, " ", raw, flags=re.I)        # so "S&P" isn't also read as S and P
+    for m in re.finditer(r"\$([A-Za-z]{1,5})\b|\b([A-Z]{1,5})\b", raw):
+        sym = (m.group(1) or m.group(2)).upper()
+        if m.group(1) or sym not in TICKER_STOP:
+            out.append(sym)
+    for w in KNOWN_TICKERS:
+        if re.search(rf"\b{w}\b", low):
+            out.append(w.upper())
+    return list(dict.fromkeys(out))[:4]
+
+
 def parse(text: str) -> Asked:
     t = re.sub(r"<@!?\d+>", " ", text).lower().replace("’", "'")
     t = re.sub(r"\s+", " ", t).strip()
@@ -125,9 +163,22 @@ def parse(text: str) -> Asked:
     for name, rx in INTENTS:
         if re.search(rx, t):
             a.intents.append(name)
+    tickers = find_tickers(text)
+    bare = re.sub(r"[^a-z]", "", re.sub(r"\$?\b[a-z]{1,5}\b", "", t)) == "" and tickers   # just "QQQ?"
+    if tickers and not a.command and (PRICE.search(t) or bare) and "bumi_why" not in a.intents:
+        a.tickers = tickers
+        a.intents.append("price")
+    if "bumi_next" in a.intents and "bumi_why" in a.intents:
+        a.intents.remove("bumi_why")                # "when is Bumi's next plan" is about time, not reasons
+    if "last_week" in a.intents:
+        for i in ("week", "today", "weekly"):
+            if i in a.intents:
+                a.intents.remove(i)
+    if "calendar" in a.intents and "today" in a.intents:
+        a.intents.remove("today")                   # "is the market open today" is the calendar
     names = [n for n in ("swing", "bumi", "orbi") if re.search(rf"\b{n}\b", t)]
     a.bot = {"orbi": "orb"}.get(names[0], names[0]) if names else None
-    if a.bot and not a.command and BOT_TALK.search(t) and "bumi_why" not in a.intents:
+    if a.bot and not a.command and BOT_TALK.search(t) and not {"bumi_why", "bumi_next"} & set(a.intents):
         a.intents.append("bot")
     if "week" in a.intents:
         if any(i in a.intents for i in ("pnl", "weekly", "trades", "journal")):
@@ -275,19 +326,21 @@ def today_summary(ctx) -> str:
     return "\n".join(lines)
 
 
-def week_summary(ctx, bot: str | None = None) -> str:
-    """The week so far (Monday through today): trades and P&L per bot, Bumi's plans, go-live progress, anything to look at."""
-    monday = ctx.now.date() - timedelta(days=ctx.now.weekday())
-    start = monday.isoformat()
+def week_summary(ctx, bot: str | None = None, last_week: bool = False) -> str:
+    """The week so far (Monday through today), or last week (last_week=True): trades and P&L per bot, Bumi's plans, go-live
+    progress, anything to look at."""
+    monday = ctx.now.date() - timedelta(days=ctx.now.weekday() + (7 if last_week else 0))
+    start, end = monday.isoformat(), (monday + timedelta(days=6) if last_week else ctx.now.date()).isoformat()
+    which = "last week" if last_week else "this week"
     bots = [bot] if bot in TRADING else list(TRADING)
     lines, total_n, total_pnl = [], 0, 0.0
     for b in bots:
-        days = {k: d for k, d in (_numbers(ctx, b).get("days") or {}).items() if k >= start}
+        days = {k: d for k, d in (_numbers(ctx, b).get("days") or {}).items() if start <= k <= end}
         n = sum(d.get("closed", 0) for d in days.values())
         wins = sum(d.get("wins", 0) for d in days.values())
         pnl = sum(d.get("day_pnl", 0.0) for d in days.values())
         total_n, total_pnl = total_n + n, total_pnl + pnl
-        recs = [r for r in ctx.records(b) if r["day"] >= start]
+        recs = [r for r in ctx.records(b) if start <= r["day"] <= end]
         if n:
             line = f"• **{BOTS[b]}**: {n} closed trade{'' if n == 1 else 's'}, {wins} won, **{usd(pnl)}**"
             if b == "swing" and recs:
@@ -297,14 +350,21 @@ def week_summary(ctx, bot: str | None = None) -> str:
             last = recs[-1]
             lines.append(f"• **Bumi**: no trades. Plans made on {len(recs)} day{'' if len(recs) == 1 else 's'}, all with no orders so far; "
                          f"latest VIX {last['vix']:.1f}, market {'calm' if last.get('calm') else 'not calm'}." if not any(r.get("plan_orders") for r in recs)
-                         else f"• **Bumi**: no closed trades yet; it has planned orders this week (see #setups).")
+                         else f"• **Bumi**: no closed trades; it had planned orders {which} (see #setups).")
         else:
-            lines.append(f"• **{BOTS[b]}**: no closed trades this week.")
-    days_in = sum(1 for i in range(ctx.now.weekday() + 1) if ctx.cal.session(monday + timedelta(days=i)) is not None) if hasattr(ctx, "cal") else None
-    span = f"{monday:%a %b %-d} to today" + (f", {days_in} market day{'' if days_in == 1 else 's'}" if days_in else "")
-    lead = (f"This week so far ({span}): {total_n} closed trade{'' if total_n == 1 else 's'}, **{usd(total_pnl)}** on paper." if total_n else
-            f"This week so far ({span}): no closed trades yet.")
+            lines.append(f"• **{BOTS[b]}**: no closed trades {which}.")
+    n_days = 5 if last_week else ctx.now.weekday() + 1
+    days_in = (sum(1 for i in range(n_days) if ctx.cal.session(monday + timedelta(days=i)) is not None)
+               if hasattr(ctx, "cal") else None)
+    friday = monday + timedelta(days=4)
+    span = (f"{monday:%a %b %-d} to {friday:%a %b %-d}" if last_week else f"{monday:%a %b %-d} to today") + \
+           (f", {days_in} market day{'' if days_in == 1 else 's'}" if days_in else "")
+    head = "Last week" if last_week else "This week so far"
+    lead = (f"{head} ({span}): {total_n} closed trade{'' if total_n == 1 else 's'}, **{usd(total_pnl)}** on paper." if total_n else
+            f"{head} ({span}): no closed trades" + ("." if last_week else " yet."))
     out = [lead] + lines
+    if last_week:
+        return "\n".join(out)
     weekly = ctx.weekly() if bot is None else None
     if weekly:
         out += [l.strip() for l in weekly.splitlines() if "Go-live:" in l]
@@ -427,6 +487,126 @@ def vix_text(ctx) -> str:
     return text
 
 
+def _day(d: date) -> str:
+    return f"{d:%a %b} {d.day}"
+
+
+def _dur(td: timedelta) -> str:
+    m = max(0, int(td.total_seconds() // 60))
+    return f"{m // 60}h {m % 60}m" if m >= 60 else f"{m}m"
+
+
+def price_text(ctx, symbols: list[str]) -> str:
+    lines = []
+    for sym in symbols:
+        p = ctx.price(sym)
+        if p is None:
+            lines.append(f"I couldn't find a price for **{sym}**.")
+            continue
+        money = (lambda x: f"{x:,.2f}") if p.is_index else (lambda x: f"${x:,.2f}")
+        line = f"**{p.label}** {money(p.price)}"
+        if p.prev:
+            d = p.price - p.prev
+            line += f", {'up' if d > 0 else 'down' if d < 0 else 'flat'} {money(abs(d))} ({d / p.prev:+.2%}) from the last close"
+        same_day = p.at.date() == ctx.now.date()
+        line += f", as of {p.at:%-I:%M %p} ET." if same_day else f", at {p.at:%A}'s close."
+        lines.append(line)
+    return "\n".join(lines) + "\n-# From Yahoo Finance, for information only."
+
+
+def _calendar(ctx):
+    from app import market
+    return getattr(ctx, "cal", None) or market.SkillCalendar()
+
+
+def _next_session(cal, after: date, limit: int = 15):
+    for i in range(1, limit):
+        d = after + timedelta(days=i)
+        s = cal.session(d)
+        if s is not None:
+            return s
+    return None
+
+
+WEEKDAYS = ("monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday")
+
+
+def calendar_text(ctx, t: str) -> str:
+    from app import market
+    cal, now = _calendar(ctx), ctx.now
+    today = now.date()
+    if re.search(r"\bearly\s+close", t):
+        for i in range(0, 400):
+            d = today + timedelta(days=i)
+            s = cal.session(d)
+            if s is not None and s.early_close and not (i == 0 and now >= s.at(s.close)):
+                note = market.day_note(d)
+                return (f"The next early close is **{_day(d)}**" + (f" ({note})" if note else "")
+                        + f": the market closes at {s.close:%-I:%M %p} ET.")
+        return "I don't see an early close coming up. My calendar covers 2026 and 2027."
+    if re.search(r"\bholidays?\b", t):
+        for i in range(1, 400):
+            d = today + timedelta(days=i)
+            if d.weekday() < 5 and cal.session(d) is None:
+                return f"The next market holiday is **{_day(d)}**" + (f", {market.day_note(d)}." if market.day_note(d) else ".")
+        return "I don't see a market holiday coming up. My calendar covers 2026 and 2027."
+    target = today + timedelta(days=1) if "tomorrow" in t else today
+    for k, name in enumerate(WEEKDAYS):
+        if re.search(rf"\b{name}\b", t):
+            target = today + timedelta(days=(k - today.weekday()) % 7)
+    s = cal.session(target)
+
+    def closed_why(d: date) -> str:
+        return "it's the weekend" if d.weekday() >= 5 else f"it's {market.day_note(d) or 'a market holiday'}"
+
+    def reopen(d: date) -> str:
+        n = _next_session(cal, d)
+        return f" It opens again {_day(n.day)} at {n.open:%-I:%M %p} ET." if n else ""
+
+    early = (f" It's an early close ({market.day_note(target)})." if s is not None and s.early_close and market.day_note(target)
+             else " It's an early close." if s is not None and s.early_close else "")
+    if target == today:
+        if s is None:
+            return f"The market is closed today: {closed_why(today)}.{reopen(today)}"
+        if now < s.at(s.open):
+            return (f"The market opens today at {s.open:%-I:%M %p} ET, in {_dur(s.at(s.open) - now)}, and closes at "
+                    f"{s.close:%-I:%M %p} ET.{early}")
+        if now < s.at(s.close):
+            return f"Yes, the market is open right now. It closes at {s.close:%-I:%M %p} ET, in {_dur(s.at(s.close) - now)}.{early}"
+        return f"The market has closed for today (at {s.close:%-I:%M %p} ET).{reopen(today)}"
+    when = "tomorrow" if target == today + timedelta(days=1) else _day(target)
+    if s is None:
+        return f"No, the market is closed {when} ({_day(target)}): {closed_why(target)}.{reopen(target)}".replace(f"{_day(target)} ({_day(target)})", _day(target))
+    return f"Yes, the market is open {when}" + (f" ({_day(target)})" if when == "tomorrow" else "") + \
+           f", {s.open:%-I:%M %p} to {s.close:%-I:%M %p} ET.{early}"
+
+
+def bumi_next_text(ctx) -> str:
+    try:
+        from app.bumi_live import AFTER_CLOSE_MIN
+    except Exception:  # noqa: BLE001
+        AFTER_CLOSE_MIN = 30
+    cal, now = _calendar(ctx), ctx.now
+    s = cal.session(now.date())
+    if s is not None and now < s.at(s.close) + timedelta(minutes=AFTER_CLOSE_MIN):
+        at = s.at(s.close) + timedelta(minutes=AFTER_CLOSE_MIN)
+        when = f"today at about {at:%-I:%M %p} ET, in {_dur(at - now)}"
+    else:
+        n = _next_session(cal, now.date())
+        if n is None:
+            return "I can't find the next market day on my calendar."
+        at = n.at(n.close) + timedelta(minutes=AFTER_CLOSE_MIN)
+        when = f"{'tomorrow' if n.day == now.date() + timedelta(days=1) else _day(n.day)} at about {at:%-I:%M %p} ET"
+    text = f"Bumi's next plan posts in #setups {when}, {AFTER_CLOSE_MIN} minutes after the close."
+    recs = ctx.records("bumi")
+    if recs:
+        r = recs[-1]
+        k = r.get("plan_orders") or 0
+        text += (f" Its latest plan, from {_day(date.fromisoformat(r['day']))}'s close, had "
+                 + (f"{k} order{'' if k == 1 else 's'}." if k else "no orders."))
+    return text
+
+
 HELP = ("Here's what I can answer straight away:\n"
         "• **How are we doing today?** or **what's the rundown?** A summary of the day so far\n"
         "• **How's this week going?** The week so far\n"
@@ -436,7 +616,9 @@ HELP = ("Here's what I can answer straight away:\n"
         "• **Weekly check** and go-live progress\n"
         "• **Why isn't Bumi trading?**\n"
         "• **Any errors?** and **versions**\n"
-        "• **What's the VIX?**\n"
+        "• **What's the VIX?**, **what's QQQ at?**, **how's the S&P doing?**\n"
+        "• **Is the market open tomorrow?**, **when's the next early close?**, **next market holiday?**\n"
+        "• **When does Bumi post its next plan?** and **how did last week go?**\n"
         "• Commands: **pause / resume / flatten** **Swing**, **Bumi** or **all** (I'll ask you to confirm a flatten)\n"
         "• Voice: talk to me while you're in a voice channel and I'll read my answers aloud. **Join voice**, **leave voice**, **stop talking**, "
         "**list voices**, **use the Thomas voice**, **speak faster**\n"
@@ -521,6 +703,14 @@ def answer(a: Asked, ctx) -> Reply:
             parts.append(versions_text(ctx))
         elif i == "vix":
             parts.append(vix_text(ctx))
+        elif i == "price":
+            parts.append(price_text(ctx, a.tickers))
+        elif i == "calendar":
+            parts.append(calendar_text(ctx, a.text))
+        elif i == "bumi_next":
+            parts.append(bumi_next_text(ctx))
+        elif i == "last_week":
+            parts.append(week_summary(ctx, a.bot, last_week=True))
     opener = greeting(ctx.now, a.text) if a.greet else ""
     if not parts:
         if a.greet and a.thanks:

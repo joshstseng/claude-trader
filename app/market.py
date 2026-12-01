@@ -69,3 +69,12 @@ class AlpacaCalendar:
                 return Session(day, d.open.time() if isinstance(d.open, datetime) else d.open,
                                d.close.time() if isinstance(d.close, datetime) else d.close)
         return None
+
+
+def day_note(day: date) -> str | None:
+    """The NYSE holiday or early-close name for a day (2026-2027), e.g. "Christmas Day"; None otherwise."""
+    try:
+        m = scan_module()
+        return m.NYSE_HOLIDAYS.get(day.isoformat()) or m.NYSE_EARLY_CLOSE.get(day.isoformat())
+    except Exception:  # noqa: BLE001
+        return None

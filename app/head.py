@@ -379,6 +379,10 @@ class AskContext:
         from app import vix
         return vix.quote()
 
+    def price(self, symbol: str):
+        from app import quotes
+        return quotes.price(symbol)
+
 
 CONFIRM_WORDS = re.compile(r"^\s*(yes|y|yep|confirm(ed)?|do\s+it|go\s+ahead|proceed|affirmative)\W*\s*$")
 CANCEL_WORDS = re.compile(r"^\s*(no|n|nope|cancel|stop|never\s*mind|abort)\W*\s*$")
