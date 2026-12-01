@@ -8,7 +8,7 @@ its own routine, because it holds for days (plans/bumi-setup.md).
                low after the close and SOLD at the next open. A resting stop tested far worse.
     core       50% of the account in QQQ while SPY is above its 200-day average and VIX is under 20. Dip trades have
                first call on cash, so the account never borrows to hold the core
-    idle cash  T-bills in the research; plain cash on paper
+    idle cash  T-bills: held in BIL, as the research assumed (app/bumi_live.cash_order)
 """
 
 from __future__ import annotations

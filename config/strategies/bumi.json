@@ -42,5 +42,10 @@
     "note": "Live-phase alerts (2026-11-26), measured on the money Bumi trades (BUMI_SIZE_FRACTION of the account). Both are alerts only: Bumi keeps trading normally. bad_day never happened since 2001; drawdown about once every 5 years in the backtest.",
     "bad_day_pct": 0.08,
     "drawdown_pct": 0.15
+  },
+  "cash": {
+    "symbol": "BIL",
+    "rebalance_pct": 0.02,
+    "note": "Idle cash earns T-bill interest through BIL (the backtest's idle cash earned the 13-week T-bill rate). Rebalanced on trading days, or when it drifts more than rebalance_pct of the account."
   }
 }

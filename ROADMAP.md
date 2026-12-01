@@ -8,7 +8,7 @@ Alpaca account; all of them share one Postgres database.
 | Bot | What it does | Status |
 |---|---|---|
 | **Swing v1.1** | QQQ intraday noise-band breakout, long or short, checked every 30 minutes, flat by the close, 15-minute FVG exit | Paper since 2026-11-22 |
-| **Bumi** | Defensive dip buys in 2x index ETFs, plus a 50% QQQ core while the market is calm. Holds for days | Paper since 2026-11-20 |
+| **Bumi** | Defensive dip buys in 2x index ETFs, plus a 50% QQQ core while the market is calm; idle cash in T-bills (BIL). Holds for days | Paper since 2026-11-20 |
 | **Uri** | The head bot: watchdog, daily summary, weekly check, emergency controls, and answers questions in Discord | Live |
 
 The bots trade autonomously by their rules. The only human (or Uri) decisions are emergency stops: pause, resume or
@@ -101,7 +101,8 @@ are never sent to Claude.
 **Still to build:**
 - **Fleet-wide daily loss limit:** one combined limit that pauses both bots when it's hit
 - **Bumi clean start:** a command that resets Bumi's records so the live account starts fresh
-- **Live-switch rehearsal:** a checklist and dry run of exactly how Bumi flips to live, and how to undo it
+- **Live-switch rehearsal:** a checklist and dry run of exactly how Bumi flips to live, and how to undo it (margin
+  account for same-open T-bill sales, leveraged-ETF permission; see plans/bumi-live.md)
 - **Backups:** confirm Railway's database backups, or have Uri save a weekly journal export
 
 **Gate (proposed):**
@@ -153,6 +154,7 @@ Added to Uri, not a new bot:
 | 2026-11-26 | Uri's deploy check; Swing's frozen-feed alert with a Close-now button and automatic close |
 | 2026-11-28 | **No Claude trade filter.** Bots trade autonomously by their rules; only emergency stops involve you or Uri. Step 3 becomes **Ask Uri** |
 | 2026-11-30 | Ask Uri live: free answers by DM, @mention and `#uri`, commands with confirmation, error capture, voice |
+| 2026-12-01 | **Bumi's idle cash goes into T-bills (BIL)**, as its backtest assumed (worth about 1–2 points a year). Live needs a margin account so same-open BIL sales can pay for buys |
 | 2026-12-01 | **Orbi retired:** Railway service removed, code removed (in git history), Discord bot kept offline, trades kept in the database. Swing gets its own pause / resume / flatten like Bumi |
 
 ---

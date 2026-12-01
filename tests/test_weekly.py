@@ -101,3 +101,14 @@ class Due(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class BumiTBills(unittest.TestCase):
+    def test_t_bill_fills_are_not_rebalances(self):
+        from app import weekly
+        rec = {"day": "2026-12-02", "plan_orders": 0, "cash_orders": 1, "vix": 21.0, "calm": False, "fills": [],
+               "cash_fills": [{"sym": "BIL", "side": "buy", "qty": 543, "price": 91.5, "open": 91.49, "slip_bp": 1.1}]}
+        head, detail, flags = weekly.bumi_section([rec], [rec], 1)
+        self.assertIn("Go-live: 0 of", head)
+        self.assertIn("idle cash in T-bills (BIL), 1 T-bill fill", head)
+        self.assertEqual(flags, [])

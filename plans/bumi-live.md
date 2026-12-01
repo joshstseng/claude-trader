@@ -24,7 +24,12 @@ this together.
 1. In **app.alpaca.markets**, open a **live** (not paper) brokerage account and finish its approval.
 2. Deposit the amount you've decided Bumi can use. Only money you can afford to see drop 20% or more: Bumi's backtest
    already did that once.
-3. A regular (cash or margin) account is fine. Bumi holds overnight and never borrows, so the day-trading rule doesn't apply.
+3. Choose a **margin** account (changed 2026-12-01). Bumi keeps its idle cash in T-bills (BIL) and sells some at the
+   open to pay for that same open's buys. A cash account can't spend a sale's proceeds before the order fills, so
+   those buys would be rejected. Bumi still never borrows overall (its plan check refuses anything above the account),
+   and it holds overnight, so the day-trading rule doesn't apply.
+4. Make sure the account can buy the 2x ETFs (QLD, SSO, UWM, DDM): some brokers ask you to accept a leveraged-ETF
+   disclosure first. Paper accounts don't show this.
 
 ## Step 2. Create live API keys
 

@@ -43,7 +43,7 @@ def fetch_inputs(data_client, s: dict, day: date, now: datetime):
     from alpaca.data.enums import Adjustment, DataFeed
     from alpaca.data.requests import StockBarsRequest
     from alpaca.data.timeframe import TimeFrame
-    syms = list(s["universe"]) + list(s["universe"].values())
+    syms = list(s["universe"]) + list(s["universe"].values()) + ([L.cash_symbol(s)] if L.cash_symbol(s) else [])
     end = min(datetime.combine(day, dtime(23, 59), tzinfo=NY), now.astimezone(timezone.utc) - timedelta(minutes=20))
     got = data_client.get_stock_bars(StockBarsRequest(
         symbol_or_symbols=syms, timeframe=TimeFrame.Day, feed=DataFeed.SIP, adjustment=Adjustment.ALL,
@@ -95,21 +95,35 @@ def bot_command(command: str, state, run_mode: str, broker) -> tuple[str | None,
     return None, f"unknown command {command!r}, ignored"
 
 
-def plan_text(rec: dict, held: dict[str, int] | None) -> str:
+def holding_text(held: dict[str, int], s: dict | None = None) -> str:
+    """'40 QLD, 520 BIL (T-bills)', or 'cash'."""
+    cash = L.cash_symbol(s or L.load_settings())
+    return ", ".join(f"{q} {u}" + (" (T-bills)" if u == cash else "") for u, q in sorted(held.items())) or "cash"
+
+
+def plan_text(rec: dict, held: dict[str, int] | None, s: dict | None = None) -> str:
+    s = s or L.load_settings()
     p = rec["plan"]
     head = (f"📋 **Bumi's plan for the next open** · from {date.fromisoformat(p['as_of']):%a %b %-d}'s close"
             + (" · 👻 shadow" if rec["mode"] not in L.ORDERS else " · 🔴 live" if rec["mode"] == "live" else ""))
     vix = f"VIX **{p['vix']:.2f}**" + ("" if p["vix_fresh"] else " ⚠️ stale, no new buys")
     lines = [head, f"{vix} · Market: **{'calm' if p['calm'] else 'not calm'}**"]
-    if rec["orders"]:
-        lines += [f"• **{o['side'].upper()} {o['qty']} {o['sym']}** at the open · {o['why']}" for o in rec["orders"]]
+    trades = [o for o in rec["orders"] if not L.is_cash(o, s)]
+    cash = [o for o in rec["orders"] if L.is_cash(o, s)]
+    if trades:
+        lines += [f"• **{o['side'].upper()} {o['qty']} {o['sym']}** at the open · {o['why']}" for o in trades]
     else:
         lines.append("No trades.")
+    for o in cash:
+        px = (rec.get("closes") or {}).get(o["sym"])
+        lines.append(f"💵 {o['side'].capitalize()} {o['qty']} {o['sym']}" + (f" (~${o['qty'] * px:,.0f})" if px else "")
+                     + f" at the open · {o['why'][len('T-bills: '):] if o['why'].startswith('T-bills: ') else o['why']}"
+                     + " · idle cash earns T-bill interest")
     stops = [f"{r['etf']} (stop on {r['sym']} {r['stop']:.2f})" for r in p["rows"] if r["action"] == "hold"]
     if stops:
         lines.append("Open dip trades: " + ", ".join(stops))
     if held is not None:
-        lines.append("Holding: " + (", ".join(f"{q} {u}" for u, q in sorted(held.items())) or "cash"))
+        lines.append("Holding: " + holding_text(held, s))
     lines += [f"⚠️ {n}" for n in rec["notes"]]
     return "\n".join(lines)
 
@@ -155,7 +169,7 @@ class Routine:
             return
         try:
             held = await asyncio.to_thread(self.holdings)
-            text = ("Holding: " + (", ".join(f"{q} {u}" for u, q in sorted(held.items())) or "cash")
+            text = ("Holding: " + holding_text(held, self.s)
                     + f" · {self.mode} mode\nTomorrow's plan posts in #setups about 30 minutes after the close.")
             await asyncio.to_thread(self.report, key, text)
             self.reported.add(key)
@@ -183,7 +197,7 @@ class Routine:
                 raise ValueError(f"plan is for {plan['as_of']}, expected {key}")
             rec = await asyncio.to_thread(L.decide, plan, self.s, self.state, closes, self.mode, self.broker)
             self.retry_at = None
-            await self.post("setups", plan_text(rec, await asyncio.to_thread(self.holdings)), False)
+            await self.post("setups", plan_text(rec, await asyncio.to_thread(self.holdings), self.s), False)
             if self.publish is not None:
                 try:
                     await asyncio.to_thread(self.publish, key, await asyncio.to_thread(self.daily_record, day, rec))
@@ -208,17 +222,20 @@ class Routine:
                 opens = self.opens(day, sorted({o["sym"] for o in orders}))
             except Exception:  # noqa: BLE001
                 log.warning("no opening prices for the fill check", exc_info=True)
-        fills = []
+        fills, cash_fills = [], []
         for o in orders:
             op = opens.get(o["sym"])
             slip = ((o["filled_price"] - op) / op * 1e4 * (1 if o["side"] == "buy" else -1)) if op else None
-            fills.append({"sym": o["sym"], "side": o["side"], "qty": o["filled_qty"], "price": o["filled_price"], "open": op,
-                          "slip_bp": round(slip, 2) if slip is not None else None, "why": o.get("why")})
+            (cash_fills if L.is_cash(o, self.s) else fills).append(
+                {"sym": o["sym"], "side": o["side"], "qty": o["filled_qty"], "price": o["filled_price"], "open": op,
+                 "slip_bp": round(slip, 2) if slip is not None else None, "why": o.get("why")})
         planned = (before or {}).get("orders", [])
         trades = [{k: t.get(k) for k in ("sym", "qty", "entry", "exit", "pnl", "day_in", "day_out", "kind", "why")}
                   for t in self.state.ledger["closed"] if t["day_out"] == day.isoformat()]
-        return {"day": day.isoformat(), "mode": self.mode, "trades": trades, "plan_orders": len(rec["orders"]), "vix": rec["plan"]["vix"],
-                "calm": rec["plan"]["calm"], "fills": fills,
+        return {"day": day.isoformat(), "mode": self.mode, "trades": trades,
+                "plan_orders": sum(1 for o in rec["orders"] if not L.is_cash(o, self.s)),
+                "cash_orders": sum(1 for o in rec["orders"] if L.is_cash(o, self.s)), "vix": rec["plan"]["vix"],
+                "calm": rec["plan"]["calm"], "fills": fills, "cash_fills": cash_fills,
                 "filled_all": all(o.get("filled_qty") == o["qty"] for o in planned) if planned and (before or {}).get("sent") else None}
 
     async def send(self, key: str, now: datetime, rec: dict) -> None:
@@ -230,7 +247,8 @@ class Routine:
             return
         problems = await asyncio.to_thread(L.send, key, now, self.state, self.mode, self.broker, False)
         if rec["orders"]:
-            lines = [f"`{o['side']} {o['qty']} {o['sym']}`: {o['status']}" for o in rec["orders"]]
+            lines = [f"`{o['side']} {o['qty']} {o['sym']}`" + (" (T-bills)" if L.is_cash(o, self.s) else "") + f": {o['status']}"
+                     for o in rec["orders"]]
             bad = any(str(o["status"]).startswith("failed") for o in rec["orders"])
             await self.post("system", ("⚠️ **Bumi: an order failed**\n" if bad else "📨 **Bumi sent its opening orders**\n")
                             + "\n".join(lines), bad)
@@ -250,16 +268,20 @@ class Routine:
         if problems:
             await self.post("system", "⚠️ **Bumi's fills need a look**\n" + "\n".join(problems), True)
         else:
-            lines = [f"`{o['side']} {o['filled_qty']} {o['sym']}` at ${o['filled_price']:,.2f}" for o in rec["orders"]]
+            lines = [f"`{o['side']} {o['filled_qty']} {o['sym']}`" + (" (T-bills)" if L.is_cash(o, self.s) else "")
+                     + f" at ${o['filled_price']:,.2f}" for o in rec["orders"]]
             await self.post("system", "✅ **Bumi's orders filled**\n" + "\n".join(lines), False)
 
     def status_text(self) -> str:
         days = sorted(self.state.doc["days"])
         if not days:
             return f"{self.mode} mode · no plan yet"
-        p = self.state.doc["days"][days[-1]]["plan"]
+        rec = self.state.doc["days"][days[-1]]
+        p = rec["plan"]
+        n = sum(1 for o in rec["orders"] if not L.is_cash(o, self.s))
+        cash = L.cash_symbol(self.s)
         return (f"{self.mode} mode · last plan {p['as_of']} · VIX {p['vix']:.2f} · "
-                f"{'calm' if p['calm'] else 'not calm'} · {len(self.state.doc['days'][days[-1]]['orders'])} orders")
+                f"{'calm' if p['calm'] else 'not calm'} · {n} orders" + (f" · idle cash in {cash} (T-bills)" if cash else ""))
 
 
 async def live() -> None:

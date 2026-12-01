@@ -94,6 +94,9 @@ def bumi_section(week: list[dict], everything: list[dict], sessions: int) -> tup
         what = f"{len(fills)} fill{'' if len(fills) == 1 else 's'}" + (f" · {_bp(slip, 'the open')}" if slip is not None else "")
     else:
         what = "no trades" + (f" · VIX {last['vix']:.1f}, {'calm' if last['calm'] else 'not calm'}" if last else "")
+    bills = sum(len(r.get("cash_fills") or []) for r in week)
+    if bills:
+        what += f" · idle cash in T-bills (BIL), {bills} T-bill fill{'' if bills == 1 else 's'}"
     head = [f"**Bumi** · {'⚠️ needs a look' if flags else ('✅ on track' if rebal else '⏳ waiting for its rules')}",
             f"  {what} · plans made {len(week)} of {sessions} days",
             f"  Go-live: {rebal} of {BUMI_REBALANCES} rebalances" + (f" · fills {_bp(all_slip, 'the open')} (gate: within {BUMI_SLIP_BP:.0f} bp worse)" if all_slip is not None else "")]

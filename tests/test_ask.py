@@ -397,3 +397,14 @@ class BumiNextAndLastWeek(unittest.TestCase):
         self.assertIn("1 closed trade, **+$11.07** on paper.", text)
         self.assertIn("• **Swing**: 1 closed trade, 1 won, **+$11.07** (model +$9.00).", text)
         self.assertNotIn("40.00", text)                                           # this week's trades stay out
+
+
+class BumiTBills(unittest.TestCase):
+    def test_status_and_why_mention_t_bills(self):
+        beats = [{"bot": "bumi", "note": "running (paper)",
+                  "status": "paper mode · last plan 2026-11-30 · VIX 21.96 · not calm · 0 orders · idle cash in BIL (T-bills)"}]
+        text = ask.answer(ask.parse("what is bumi doing"), Ctx(beats=beats)).text
+        self.assertIn("**Bumi** is not in any trades. Its last plan (Mon Nov 30) has no orders", text)
+        self.assertIn("Its idle cash sits in T-bills (BIL), earning interest.", text)
+        recs = {"bumi": [{"day": "2026-11-30", "plan_orders": 0, "vix": 21.96, "calm": False}]}
+        self.assertIn("idle cash sits in T-bills (BIL)", ask.answer(ask.parse("why isn't bumi trading"), Ctx(records=recs)).text)

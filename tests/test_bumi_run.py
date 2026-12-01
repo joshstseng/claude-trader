@@ -159,3 +159,35 @@ class DailyRecord(Harness):
         self.tick(r, at(FRI, 16, 30))
         self.assertEqual(got[-1]["fills"], [])
 
+
+
+class TBills(Harness):
+    def test_plan_text_shows_t_bills_apart_from_trades(self):
+        rec = {"plan": {"as_of": "2026-12-01", "vix": 19.5, "vix_fresh": True, "calm": True, "rows": []}, "mode": "paper",
+               "notes": [], "closes": {"BIL": 91.5},
+               "orders": [{"sym": "BIL", "side": "sell", "qty": 272, "why": "T-bills: free cash for today's buys"},
+                          {"sym": "QQQ", "side": "buy", "qty": 49, "why": "core to 50%"}]}
+        text = R.plan_text(rec, {"BIL": 543}, S)
+        self.assertIn("• **BUY 49 QQQ** at the open · core to 50%", text)
+        self.assertIn("💵 Sell 272 BIL (~$24,888) at the open · free cash for today's buys · idle cash earns T-bill interest", text)
+        self.assertIn("Holding: 543 BIL (T-bills)", text)
+        only_cash = {**rec, "orders": rec["orders"][:1]}
+        self.assertIn("No trades.", R.plan_text(only_cash, {}, S))
+
+    def test_daily_record_keeps_t_bills_out_of_trade_counts(self):
+        got = []
+        r = self.routine(); r.publish = lambda d, x: got.append(x); r.opens = lambda d, syms: {"QLD": 100.0, "BIL": 91.5}
+        self.state.doc["days"]["2026-11-19"] = {"mode": "paper", "sent": True, "confirmed": True, "orders": [
+            {"sym": "QLD", "side": "buy", "qty": 10, "filled_qty": 10, "filled_price": 100.05, "client_id": "x", "why": "dip"},
+            {"sym": "BIL", "side": "buy", "qty": 400, "filled_qty": 400, "filled_price": 91.5, "client_id": "y", "why": "T-bills"}]}
+        self.tick(r, at(FRI, 16, 30))
+        x = got[-1]
+        self.assertEqual([f["sym"] for f in x["fills"]], ["QLD"])          # the weekly check's rebalances and slippage
+        self.assertEqual([f["sym"] for f in x["cash_fills"]], ["BIL"])
+        rec = self.state.day(FRI.isoformat())
+        self.assertEqual(x["plan_orders"], sum(1 for o in rec["orders"] if o["sym"] != "BIL"))
+
+    def test_status_mentions_t_bills(self):
+        r = self.routine()
+        self.tick(r, at(FRI, 16, 30))
+        self.assertIn("idle cash in BIL (T-bills)", r.status_text())

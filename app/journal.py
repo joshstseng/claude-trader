@@ -73,7 +73,7 @@ def trade_rows(recs: list[tuple[str, dict]]) -> list[dict]:
 def fill_rows(recs: list[tuple[str, dict]]) -> list[dict]:
     rows = []
     for who, r in recs:
-        for f in r.get("fills") or []:
+        for f in (r.get("fills") or []) + (r.get("cash_fills") or []):     # cash_fills: Bumi's T-bills (BIL)
             model = f.get("model_px", f.get("open"))
             rows.append({"bot": who, "date": f.get("day") or r["day"], "time": f.get("time", ""),
                          "symbol": f.get("sym") or r.get("symbol", ""), "side": f.get("side", ""), "shares": f.get("qty", ""),

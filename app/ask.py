@@ -285,11 +285,14 @@ def plain(bot: str, line: str, n: dict) -> str:
     if bot == "bumi":
         m = re.search(r"last plan (\d{4}-\d{2}-\d{2}) · VIX ([\d.]+) · (calm|not calm) · (\d+) orders?", line)
         if m:
-            held = "holding " + (f"{n['open']} position{'' if n['open'] == 1 else 's'}" if n.get("open") else "nothing (cash)")
+            bills = "idle cash in BIL" in line
+            held = ("holding " + f"{n['open']} position{'' if n['open'] == 1 else 's'}" if n.get("open")
+                    else "not in any trades" if bills else "holding nothing (cash)")
             day = date.fromisoformat(m.group(1)).strftime("%a %b %-d")
             orders = int(m.group(4))
             plan = f"{orders} order{'' if orders == 1 else 's'} for the next open" if orders else "no orders"
-            return f"Bumi is {held}. Its last plan ({day}) has {plan}; VIX {float(m.group(2)):.1f}, market {m.group(3)}."
+            return (f"Bumi is {held}. Its last plan ({day}) has {plan}; VIX {float(m.group(2)):.1f}, market {m.group(3)}."
+                    + (" Its idle cash sits in T-bills (BIL), earning interest." if bills else ""))
         if "no plan yet" in line:
             return "Bumi hasn't made a plan yet."
     return line[:1].upper() + line[1:] + ("" if line.endswith(".") else ".")
@@ -448,7 +451,16 @@ def bumi_why(ctx) -> str:
     calm = "calm" if r.get("calm") else "not calm"
     return (f"Bumi's latest plan, from {day}'s close, has no orders. VIX was {r['vix']:.1f}, so the market is {calm}: "
             "its QQQ core needs VIX under 20 and SPY above its 200-day average. Dip buys need an index ETF above its 200-day "
-            "average plus an oversold close, and none qualified. That is Bumi working as designed; it re-checks after every close.")
+            "average plus an oversold close, and none qualified. That is Bumi working as designed; it re-checks after every close."
+            + (" Meanwhile its idle cash sits in T-bills (BIL), earning interest, as in the backtest." if _bumi_cash() else ""))
+
+
+def _bumi_cash() -> str | None:
+    try:
+        from app import paths
+        return (json.loads((paths.CONFIG_DIR / "strategies" / "bumi.json").read_text()).get("cash") or {}).get("symbol")
+    except Exception:  # noqa: BLE001
+        return None
 
 
 def _bumi_vix_lines() -> tuple[float, float]:

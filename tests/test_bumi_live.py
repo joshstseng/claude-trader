@@ -157,3 +157,59 @@ class Align(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TBills(Base):
+    """Idle cash sits in BIL (T-bills), as the backtest assumed."""
+    PXB = {**PX, "BIL": 91.5}
+
+    def test_config_parks_idle_cash_in_bil(self):
+        self.assertEqual(L.cash_symbol(S), "BIL")
+
+    def test_all_cash_goes_into_bil(self):
+        o, note = L.cash_order(S, "20261201", 50000, {}, self.PXB, [])
+        self.assertIsNone(note)
+        self.assertEqual((o.sym, o.side, o.qty, o.why), ("BIL", "buy", 543, "T-bills: park idle cash"))   # 50,000 x 0.995 / 91.5
+
+    def test_a_buy_is_paid_for_by_selling_bil_at_the_same_open(self):
+        b = Broker({"BIL": 543})
+        rec = L.decide(plan(actions={"QQQ": "buy"}, targets={"QLD": .25}), S, self.state, self.PXB, "paper", b)
+        got = [(o["sym"], o["side"], o["qty"]) for o in rec["orders"]]
+        self.assertEqual(got, [("BIL", "sell", 135), ("QLD", "buy", 124)])        # sells first; keeps 408 = (49,750 - 12,400) / 91.5
+        self.assertEqual(rec["orders"][0]["why"], "T-bills: free cash for today's buys")
+        held_after = 124 * 100 + (543 - 135) * 91.5
+        self.assertLessEqual(held_after, 50000 * (1 - L.CASH_BUFFER))             # never borrows
+
+    def test_a_sell_parks_its_proceeds(self):
+        b = Broker({"QLD": 124, "BIL": 407})
+        rec = L.decide(plan(actions={"QQQ": "sell"}), S, self.state, self.PXB, "paper", b)
+        self.assertEqual([(o["sym"], o["side"], o["qty"]) for o in rec["orders"]], [("QLD", "sell", 124), ("BIL", "buy", 136)])
+
+    def test_small_drift_on_a_quiet_day_is_left_alone(self):
+        self.assertEqual(L.cash_order(S, "x", 50000, {"BIL": 535}, self.PXB, []), (None, None))         # 8 sh ~ $730 < 2%
+        o, _ = L.cash_order(S, "x", 50000, {"BIL": 500}, self.PXB, [])                                  # 43 sh ~ $3.9k > 2%
+        self.assertEqual((o.side, o.qty, o.why), ("buy", 43, "T-bills: park idle cash"))
+
+    def test_missing_prices_leave_cash_alone(self):
+        self.assertEqual(L.cash_order(S, "x", 50000, {}, PX, [])[1], "BIL: no price, idle cash stays as cash today")
+        o, note = L.cash_order(S, "x", 50000, {"QLD": 10}, {"BIL": 91.5}, [])
+        self.assertIsNone(o)
+        self.assertIn("no price for QLD", note)
+
+    def test_paused_buys_park_nothing(self):
+        self.state.doc["buys_paused"] = "test"
+        rec = L.decide(plan(), S, self.state, self.PXB, "paper", Broker())
+        self.assertEqual(rec["orders"], [])
+
+    def test_bil_stays_out_of_the_trade_ledger(self):
+        self.assertIsNone(L.book_fill(self.state, "BIL", "buy", 543, 91.5, "2026-12-02", "T-bills: park idle cash", S))
+        self.assertIsNone(L.book_fill(self.state, "BIL", "sell", 136, 91.6, "2026-12-03", "T-bills", S))
+        led = self.state.ledger
+        self.assertEqual((led["open"], led["closed"], led["fills"]), ({}, [], []))
+        self.assertEqual(len(led["cash_fills"]), 2)
+        self.assertEqual(L.numbers(self.state)["all_trades"], 0)
+        self.assertEqual(L.reconcile(self.state, Broker({"BIL": 407}), S, "2026-12-03"), [])     # not "unknown shares"
+
+    def test_shadow_keeps_bil_in_its_virtual_book(self):
+        L.decide(plan(), S, self.state, self.PXB, "shadow")
+        self.assertEqual(self.state.doc["virtual"], {"BIL": 543})

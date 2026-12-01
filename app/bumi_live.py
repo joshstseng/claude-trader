@@ -4,6 +4,12 @@
     about 9:00 AM ET  send: market-on-open orders, paper mode only, once per plan
     after the open    confirm: check fills and report anything that doesn't match
 
+Idle cash sits in a T-bill ETF (config "cash", BIL), as the research assumed: after the trading orders, Bumi parks
+what's left (minus a small buffer) in BIL, selling some at the same open to pay for buys. It rebalances BIL only on days
+it trades, or when BIL drifts more than rebalance_pct of the account. BIL stays out of the trade ledger: no cards, no
+trade counts. Selling BIL and buying at the same open needs a margin account (Alpaca's paper accounts are), since
+a cash account can't spend a sale's proceeds before the order fills.
+
 BUMI_MODE=paper is the only value that can send orders. Anything else is shadow. The plan is saved to disk, so a
 restart neither loses it nor sends it twice, and client order ids make a repeated send harmless at Alpaca too.
 """
@@ -152,6 +158,46 @@ class AlpacaBumi:
         return getattr(o.status, "value", str(o.status))
 
 
+def cash_symbol(s: dict) -> str | None:
+    return ((s.get("cash") or {}).get("symbol") or "").upper() or None
+
+
+def cash_order(s: dict, stamp: str, equity: float, held: dict[str, int], closes: dict[str, float],
+               orders: list[Order]) -> tuple[Order | None, str | None]:
+    """Pure: the T-bill order that parks the cash left after `orders` (or frees cash for them). Returns (order, note)."""
+    sym = cash_symbol(s)
+    if not sym:
+        return None, None
+    px = closes.get(sym)
+    if not px or px <= 0:
+        return None, f"{sym}: no price, idle cash stays as cash today"
+    after = dict(held)
+    for o in orders:
+        after[o.sym] = after.get(o.sym, 0) + (o.qty if o.side == "buy" else -o.qty)
+    value = 0.0
+    for u, q in after.items():
+        if u == sym or q <= 0:
+            continue
+        if not closes.get(u):
+            return None, f"{sym}: no price for {u}, idle cash stays as cash today"
+        value += q * closes[u]
+    want = max(0, math.floor((equity * (1 - CASH_BUFFER) - value) / px))
+    d = want - held.get(sym, 0)
+    if d == 0:
+        return None, None
+    band = float((s.get("cash") or {}).get("rebalance_pct", 0.02))
+    if not orders and abs(d) * px < band * equity:
+        return None, None                              # a small drift on a quiet day: leave it
+    side = "buy" if d > 0 else "sell"
+    why = "T-bills: park idle cash" if side == "buy" else "T-bills: free cash for today's buys" if any(
+        o.side == "buy" for o in orders) else "T-bills: rebalance"
+    return Order(sym, side, abs(d), why, f"bumi-{stamp}-{sym}-{side}"), None
+
+
+def is_cash(o, s: dict) -> bool:
+    return (o["sym"] if isinstance(o, dict) else o.sym) == cash_symbol(s)
+
+
 def build_orders(plan: dict, s: dict, equity: float, held: dict[str, int], closes: dict[str, float],
                  old_core: float) -> tuple[list[Order], list[str]]:
     """Pure: the next open's orders, sells first. Dip orders follow the plan's buy and sell actions; the core trades
@@ -208,6 +254,14 @@ def decide(plan: dict, s: dict, state: State, closes: dict[str, float], run_mode
     if state.doc.get("buys_paused") and any(o.side == "buy" for o in orders):
         orders = [o for o in orders if o.side != "buy"]
         notes.append(f"new buys paused ({state.doc['buys_paused']}); sells still run. Resume with /resume-bumi")
+    stamp = plan["as_of"].replace("-", "")
+    if not state.doc.get("buys_paused"):
+        leg, note = cash_order(s, stamp, equity, held, closes, orders)
+        if leg:
+            orders.append(leg)
+            orders.sort(key=lambda o: o.side != "sell")
+        if note:
+            notes.append(note)
     after = sum(q * closes.get(u, 0) for u, q in held.items())
     after += sum((o.qty if o.side == "buy" else -o.qty) * closes.get(o.sym, 0) for o in orders)
     if after > equity * 1.02:                          # the account never borrows: a plan above that is a bug
@@ -266,6 +320,9 @@ def send(prev_session: str, now: datetime, state: State, run_mode: str, broker=N
 def book_fill(state: State, sym: str, side: str, qty: int, price: float, day: str, why: str, s: dict) -> dict | None:
     """Update Bumi's own ledger from a real fill. A sell returns the closed-trade record."""
     led = state.ledger
+    if sym == cash_symbol(s):                          # T-bills: cash management, not a trade
+        led.setdefault("cash_fills", []).append({"day": day, "sym": sym, "side": side, "qty": qty, "price": price})
+        return None
     led["fills"].append({"day": day, "sym": sym, "side": side, "qty": qty, "price": price})
     lot = led["open"].get(sym)
     if side == "buy":
@@ -332,6 +389,7 @@ def numbers(state: State) -> dict:
 def reconcile(state: State, broker, s: dict, today: str) -> list[str]:
     """Catch positions closed outside the plan (a flatten, or by hand in Alpaca). Each mismatch is reported once."""
     held, notes = broker.positions(), []
+    held.pop(cash_symbol(s), None)                     # T-bills aren't trades, so the ledger doesn't track them
     warned = state.ledger["warned"]
 
     def warn(key, text):
