@@ -1,7 +1,8 @@
 # Bumi: going live with real money
 
-**Don't start this until Bumi has passed paper:** about 2–3 months, at least 3 real rebalances, and fills within about
-0.1% of the official open (Uri's Friday weekly check shows this). Then tell Claude **"I want Bumi live"** and work through
+**Don't start this until Bumi has passed paper (gate set 2026-12-01):** at least 2 real paper trades, or paper trading
+through November and December 2026, whichever comes first, so January 2027 at the earliest. Its fills should stay
+within about 0.1% of the official open (Uri's Friday weekly check shows this). Then tell Claude **"I want Bumi live"** and work through
 this together.
 
 > **Keys go only in Railway's Variables page. Never paste them into a chat.**

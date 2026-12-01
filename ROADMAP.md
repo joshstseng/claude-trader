@@ -106,8 +106,9 @@ are never sent to Claude.
 - **Backups:** confirm Railway's database backups, or have Uri save a weekly journal export
 
 **Gate (proposed):**
-- **Bumi:** 2–3 clean paper months (from Nov 20, so late January to February 2027): fills close to the model in the
-  weekly check, no runaway bugs, no manual fixes
+- **Bumi (set 2026-12-01):** at least 2 real paper trades, or paper trading through November and December 2026,
+  whichever comes first, so it could go live in **January 2027**. Its fills stay close to the model in the weekly
+  check, with no runaway bugs and no manual fixes
 - **Swing:** its weekly check stays close to the model, and its safety nets have each been seen working (or tested)
 - Uri's weekly check shows the go-live progress
 
@@ -123,6 +124,15 @@ matches paper and the backtest.
 **Bumi goes live first**, at about 25% of its size. Swing follows once a funded futures account (about $100k for MNQ,
 or $25k+ to run it on QQQ at Alpaca) and its risk pack (resting stop, daily loss limit, contract cap, hard flatten,
 disconnect rule) are ready.
+
+**Split plan (decided 2026-12-01):** start at **75/25**. Move later to **50/50 with Swing sized off 1.5x the total**
+(about 2x total exposure at most; backtest 2020 to Oct 2026: same 20.1%/yr as 75/25, worst drop −10.9% vs −14.2%;
+`app/research/swing/x96_split_v11.py`). Move in steps (75/25 → 60/40 → 50/50) and only when:
+1. Swing has 3–6 months live on real futures
+2. its live results match the backtest: average result per trade, win rate, slippage near 1 tick a side, drawdown
+   within the backtest's worst
+3. it has been through a choppy or falling stretch, and its safety nets have each worked
+4. its daily results still don't move with Bumi's (backtest correlation −0.11)
 
 ### Step 5b: Uri as the money manager (build when Swing goes live on futures; remind the user then)
 Added to Uri, not a new bot:
@@ -155,6 +165,8 @@ Added to Uri, not a new bot:
 | 2026-11-28 | **No Claude trade filter.** Bots trade autonomously by their rules; only emergency stops involve you or Uri. Step 3 becomes **Ask Uri** |
 | 2026-11-30 | Ask Uri live: free answers by DM, @mention and `#uri`, commands with confirmation, error capture, voice |
 | 2026-12-01 | **Bumi's idle cash goes into T-bills (BIL)**, as its backtest assumed (worth about 1–2 points a year). Live needs a margin account so same-open BIL sales can pay for buys |
+| 2026-12-01 | **Split:** start live at 75/25 (Bumi / Swing v1.1); later 50/50 with Swing sized off 1.5x the total, once Swing's live futures results pass the checks in Step 5 |
+| 2026-12-01 | **Bumi's go-live gate:** 2 real paper trades, or paper through Nov–Dec 2026, whichever comes first; earliest live is January 2027 |
 | 2026-12-01 | **Orbi retired:** Railway service removed, code removed (in git history), Discord bot kept offline, trades kept in the database. Swing gets its own pause / resume / flatten like Bumi |
 
 ---
