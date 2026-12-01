@@ -15,6 +15,16 @@ from unittest import mock
 from app import head, market, settings, tradelog
 from app.flatten import FlattenReport
 
+
+def setUpModule():          # these tests use "orb" as a stand-in bot; retirement is tested on its own (test_head.Retired)
+    global _retired
+    _retired, head.RETIRED = head.RETIRED, {}
+
+
+def tearDownModule():
+    head.RETIRED = _retired
+
+
 REPO = Path(__file__).resolve().parent.parent
 NY = market.NY
 DAY = date(2026, 11, 19)
@@ -545,3 +555,30 @@ class SettingsTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class Retired(unittest.TestCase):
+    """Orbi is retired: once his Railway service is gone, Uri never calls him silent, behind, or missing."""
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.log = tradelog.TradeLog(Path(self.tmp.name) / "t.db")
+        self._was, head.RETIRED = head.RETIRED, {"orb": "Orbi"}
+
+    def tearDown(self):
+        head.RETIRED = self._was
+        self.log.close()
+        self.tmp.cleanup()
+
+    def test_retired_bot_is_invisible_to_uri(self):
+        for b in ("orb", "swing"):
+            self.log.beat(b, "running")
+        self.log.set_fleet("version:orb", json.dumps({"sha": "old1234", "at": "2026-11-01T00:00:00+00:00"}))
+        later = datetime.now(timezone.utc) + timedelta(minutes=30)   # both silent by now
+        beats = head.active_beats(self.log)
+        self.assertEqual([r["bot"] for r in beats], ["swing"])
+        msgs = head.Watchdog(exclude={head.HEAD}).check(beats, later, True)
+        self.assertEqual(len(msgs), 1)
+        self.assertNotIn("ORB", msgs[0][0])
+        self.assertEqual(head.fleet_bots(self.log, later), ["swing"])
+        self.assertNotIn("orb", head.versions(self.log))
+        self.assertNotIn("orb", head.status_text(self.log, later, None).lower())

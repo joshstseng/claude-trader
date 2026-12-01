@@ -52,6 +52,7 @@ SUMMARY_FROM = dtime(16, 15)  # the fleet summary posts once every bot has hande
 SUMMARY_DEADLINE = dtime(17, 0)   # ...or at 5:00 PM ET, naming any bot that didn't
 FLATTEN_WAIT_S = 60
 DAY_FMT = "%a %b %d"
+RETIRED = {"orb": "Orbi"}               # retired bots: Uri ignores their old heartbeat and version (no "down" alerts)
 OWN_LEDGER_BOTS = ("bumi", "swing")     # bots that keep their own trade ledger and publish numbers:<bot>
 OVERNIGHT_BOTS = ("bumi",)              # of those, the ones that are meant to hold past the close
 
@@ -96,6 +97,11 @@ def bot_name(bot_id: str) -> str:
     return NAMES.get(bot_id) or ("Head bot" if bot_id == HEAD else f"{bot_id.upper()} bot")
 
 
+def active_beats(trade_log) -> list:
+    """Every bot's heartbeat except retired bots'."""
+    return [r for r in trade_log.heartbeats() if r["bot"] not in RETIRED]
+
+
 def learn_names(beats) -> None:
     for r in beats:
         try:
@@ -125,7 +131,7 @@ def find_bot(beats, query: str) -> str | None:
 def bot_status_text(trade_log: tradelog.TradeLog, bot: str, now: datetime) -> str:
     """/status <trading bot>: alive?, its own status (as it last reported it), today's numbers."""
     day = now.astimezone(NY).strftime("%Y-%m-%d")
-    b = next((r for r in trade_log.heartbeats() if r["bot"] == bot), None)
+    b = next((r for r in active_beats(trade_log) if r["bot"] == bot), None)
     if b is None:
         return f"**{bot_name(bot)}**: no heartbeat yet."
     a = age_s(b, now)
@@ -254,11 +260,11 @@ def head_watchdog() -> Watchdog:
 
 def fleet_bots(trade_log: tradelog.TradeLog, now: datetime, day: str | None = None) -> list[str]:
     """Every trading bot: heartbeats from the last few days, plus any with live signals on `day`."""
-    bots = {r["bot"] for r in trade_log.heartbeats() if r["bot"] != HEAD and age_s(r, now) <= RECENT_DAYS * 86400}
+    bots = {r["bot"] for r in active_beats(trade_log) if r["bot"] != HEAD and age_s(r, now) <= RECENT_DAYS * 86400}
     if day:
         bots |= {r["strategy"] for r in trade_log.db.execute(
             "SELECT DISTINCT strategy FROM signals WHERE source = 'live' AND date = ?", (day,)).fetchall()}
-    return sorted(bots)
+    return sorted(bots - set(RETIRED))
 
 
 def own_ledger(trade_log: tradelog.TradeLog, bot: str) -> dict:
@@ -329,6 +335,8 @@ VERSION_GRACE_S = 600         # a bot still on older code this long after a newe
 def versions(trade_log: tradelog.TradeLog) -> dict[str, dict]:
     out = {}
     for key, value in trade_log.fleet_prefix("version:"):
+        if key.split(":", 1)[1] in RETIRED:
+            continue
         try:
             out[key.split(":", 1)[1]] = json.loads(value)
         except ValueError:
@@ -362,7 +370,7 @@ class AskContext:
         self.today_utc = now.astimezone(timezone.utc).date().isoformat()
         self.since_24h = (now.astimezone(timezone.utc) - timedelta(hours=24)).isoformat(timespec="seconds")
         self.session = calendar.session(self.now.date())
-        self.beats = trade_log.heartbeats()
+        self.beats = active_beats(trade_log)
         self.stale_s = STALE_S
         self.watching = watching(now, self.session)
         self.global_pause = trade_log.global_pause()
@@ -389,6 +397,10 @@ class AskContext:
     def weekly(self) -> str | None:
         got = weekly_report(self.log, self.cal, self.now.date())
         return got[0] if got else None
+
+    def vix(self):
+        from app import vix
+        return vix.quote()
 
 
 CONFIRM_WORDS = re.compile(r"^\s*(yes|y|yep|confirm(ed)?|do\s+it|go\s+ahead|proceed|affirmative)\W*\s*$")
@@ -476,7 +488,7 @@ def summary_text(nums: list[dict], day: str, paused: bool, missing: list[str] | 
 
 def status_text(trade_log: tradelog.TradeLog, now: datetime, session: market.Session | None) -> str:
     day = now.astimezone(NY).strftime("%Y-%m-%d")
-    beats = {r["bot"]: r for r in trade_log.heartbeats()}
+    beats = {r["bot"]: r for r in active_beats(trade_log)}
     paused = trade_log.global_pause()
     lines = ["🧭 **Fleet**" + (" · ⏸️ **global pause on** (`/resume-all`)" if paused else " · global pause off")]
     lines.append("Market closed today." if session is None else
@@ -635,7 +647,7 @@ def make_head_bot(cfg: HeadSettings, trade_log: tradelog.TradeLog, calendar):
             from app import ask
             try:
                 ctx = await asyncio.to_thread(AskContext, self.log, self.calendar, datetime.now(timezone.utc))
-                r = ask.answer(ask.parse(message.content), ctx)
+                r = await asyncio.to_thread(ask.answer, ask.parse(message.content), ctx)   # some answers fetch (VIX)
             except Exception:  # noqa: BLE001
                 log.exception("Ask Uri failed")
                 await message.reply("My apologies, something went wrong on my end while looking that up.", mention_author=False)
@@ -735,7 +747,7 @@ def make_head_bot(cfg: HeadSettings, trade_log: tradelog.TradeLog, calendar):
 
         def status_for(self, query: str) -> str:
             now = datetime.now(timezone.utc)
-            beats = self.log.heartbeats()
+            beats = active_beats(self.log)
             learn_names(beats)
             which = find_bot(beats, query)
             if which is None:
@@ -770,7 +782,7 @@ def make_head_bot(cfg: HeadSettings, trade_log: tradelog.TradeLog, calendar):
             now = datetime.now(timezone.utc)
             await asyncio.to_thread(self.log.beat, HEAD, "watching", name=self.user.name if self.user else None)
             session = self.session(now)
-            beats = await asyncio.to_thread(self.log.heartbeats)
+            beats = await asyncio.to_thread(active_beats, self.log)
             learn_names(beats)
             for text, ping in self.watchdog.check(beats, now, watching(now, session)):
                 await self.post(cfg.channel_system, text, ping=ping)
@@ -952,7 +964,7 @@ def make_head_bot(cfg: HeadSettings, trade_log: tradelog.TradeLog, calendar):
             tree = self.tree
             owner = app_commands.check(lambda i: i.user.id == cfg.owner_id)
 
-            @tree.command(name="status", description="A bot's status by name (e.g. Orbi, Uri), or all of them")
+            @tree.command(name="status", description="A bot's status by name (e.g. Swing, Bumi, Uri), or all of them")
             @app_commands.describe(bot="a bot's name, or all (the default)")
             @owner
             async def status(interaction: discord.Interaction, bot: str = "all"):
@@ -963,7 +975,7 @@ def make_head_bot(cfg: HeadSettings, trade_log: tradelog.TradeLog, calendar):
             @status.autocomplete("bot")
             async def status_bots(interaction: discord.Interaction, current: str):
                 try:
-                    beats = await asyncio.to_thread(self.log.heartbeats)
+                    beats = await asyncio.to_thread(active_beats, self.log)
                 except Exception:  # noqa: BLE001
                     beats = []
                 learn_names(beats)
@@ -1072,7 +1084,7 @@ def make_head_bot(cfg: HeadSettings, trade_log: tradelog.TradeLog, calendar):
             await asyncio.to_thread(self.log.set_fleet, "global_pause", "on")
             cmd = await asyncio.to_thread(self.log.add_command, "flatten", by)
             now = datetime.now(timezone.utc)
-            beats = await asyncio.to_thread(self.log.heartbeats)
+            beats = await asyncio.to_thread(active_beats, self.log)
             expected = [r["bot"] for r in beats if r["bot"] != HEAD and age_s(r, now) <= STALE_S]
             deadline = time.monotonic() + wait_s
             while True:
@@ -1103,7 +1115,7 @@ async def _live(cfg: HeadSettings, trade_log: tradelog.TradeLog) -> None:
             bot_task.result()
         now = datetime.now(timezone.utc)
         await asyncio.to_thread(trade_log.set_fleet, "head_instance", INSTANCE)   # this copy is the live one
-        beats = await asyncio.to_thread(trade_log.heartbeats)
+        beats = await asyncio.to_thread(active_beats, trade_log)
         learn_names(beats)
         NAMES[HEAD] = bot.user.name if bot.user else NAMES.get(HEAD, "Head bot")
         bots = await asyncio.to_thread(fleet_bots, trade_log, now)

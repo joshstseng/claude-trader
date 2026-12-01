@@ -3,11 +3,11 @@ import json
 import logging
 import tempfile
 import unittest
-from datetime import datetime, time as dtime, timedelta, timezone
+from datetime import date, datetime, time as dtime, timedelta, timezone
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
-from app import ask, errorlog, head, tradelog
+from app import ask, errorlog, head, tradelog, vix
 from app.market import Session
 
 NY = ZoneInfo("America/New_York")
@@ -251,3 +251,54 @@ class ErrorLog(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class Vix(unittest.TestCase):
+    RAW = json.dumps({"chart": {"result": [{"meta": {"regularMarketPrice": 19.75, "regularMarketTime": 1796144146,
+                                                     "chartPreviousClose": 21.96, "regularMarketDayHigh": 21.41,
+                                                     "regularMarketDayLow": 19.45}}]}})
+
+    def ctx(self, q, now):
+        c = Ctx(now=now)
+        c.vix = lambda: q
+        return c
+
+    def test_parse(self):
+        for t in ("what's VIX now", "whats the vix", "how's the fear gauge", "volatility index?", "vix"):
+            self.assertEqual(ask.parse(t).intents, ["vix"], t)
+        self.assertNotIn("vix", ask.parse("how are we doing today").intents)
+
+    def test_live_quote(self):
+        q = vix.parse_quote(self.RAW)
+        text = ask.answer(ask.parse("what's VIX now"), self.ctx(q, q.at.replace(minute=0) + timedelta(hours=1))).text
+        self.assertIn("The VIX is **19.75** as of", text)
+        self.assertIn("normal. Down 2.21 (-10.1%) from the previous close of 21.96.", text)
+        self.assertIn("Today's range 19.45 to 21.41.", text)
+        self.assertIn("Bumi's line is 20:", text)
+        self.assertNotIn("sir", text)
+
+    def test_weekend_says_close_and_drops_range(self):
+        q = vix.parse_quote(self.RAW)
+        text = ask.answer(ask.parse("vix?"), self.ctx(q, q.at + timedelta(days=2))).text
+        self.assertIn(f"at {q.at:%A}'s close", text)
+        self.assertNotIn("range", text)
+
+    def test_fallbacks(self):
+        def boom():
+            raise OSError("down")
+        series = {date(2026, 11, 27): 21.0, date(2026, 11, 30): 22.5}
+        q = vix.quote(live=boom, cboe=lambda: vix.close_quote(series))
+        self.assertEqual((q.price, q.prev, q.source), (22.5, 21.0, "cboe"))
+        self.assertIn("the live price wasn't available", ask.vix_text(self.ctx(q, datetime(2026, 12, 1, 10, tzinfo=NY))))
+        self.assertIsNone(vix.quote(live=boom, cboe=boom))
+        self.assertIn("couldn't get the VIX", ask.answer(ask.parse("vix"), self.ctx(None, datetime(2026, 12, 1, 10, tzinfo=NY))).text)
+        self.assertIsNone(vix.parse_quote(json.dumps({"chart": {"result": [{"meta": {"regularMarketPrice": 0.0, "regularMarketTime": 1}}]}})))
+
+
+class RetiredOrbi(unittest.TestCase):
+    def test_orbi_is_retired(self):
+        for q in ("how's Orbi doing", "what is orbi doing now", "is orbi trading"):
+            self.assertEqual(ask.answer(ask.parse(q), Ctx()).text, ask.RETIRED_TEXT, q)
+        for q in ("pause orbi", "flatten orbi"):
+            self.assertIn("Orbi** is retired", ask.answer(ask.parse(q), Ctx()).text)
+        self.assertNotIn("Orbi", ask.answer(ask.parse("status"), Ctx()).text)

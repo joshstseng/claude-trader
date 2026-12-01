@@ -131,3 +131,10 @@ class Channel(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class VixSpeech(unittest.TestCase):
+    def test_no_double_the(self):
+        from app.voice import speech_text
+        self.assertTrue(speech_text("The VIX is **19.80** as of 11:57 AM ET.").startswith("The VIX is 19.80 as of 11:57 AM Eastern"))
+        self.assertIn("with the VIX above 20", speech_text("with VIX above 20"))

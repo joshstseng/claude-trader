@@ -9,6 +9,16 @@ from unittest import mock
 
 from app import head, tradelog
 
+
+def setUpModule():          # these tests use "orb" as a stand-in bot; retirement is tested on its own (test_head.Retired)
+    global _retired
+    _retired, head.RETIRED = head.RETIRED, {}
+
+
+def tearDownModule():
+    head.RETIRED = _retired
+
+
 T0 = datetime(2026, 11, 30, 20, 0, tzinfo=timezone.utc)
 
 

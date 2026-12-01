@@ -77,3 +77,64 @@ def fetch(expect: date, cboe=None, yahoo=None) -> VixData:
         if not best or last > max(best):
             best, best_src = s, name
     return VixData(best, best_src, False, "; ".join(notes))
+
+
+# --- The VIX right now, for Ask Uri ("what's VIX now"). Bumi never uses this: it trades on the daily close above. ---
+
+QUOTE_URL = "https://query1.finance.yahoo.com/v8/finance/chart/%5EVIX?range=1d&interval=5m"
+QUOTE_TTL_S = 60
+
+
+@dataclass
+class Quote:
+    price: float
+    prev: float | None          # the previous session's close
+    high: float | None
+    low: float | None
+    at: datetime                # when the price is from, New York time
+    source: str                 # "yahoo" (live) or "cboe" (last close only)
+
+
+def parse_quote(raw: str) -> Quote | None:
+    m = json.loads(raw)["chart"]["result"][0]["meta"]
+    px, t = m.get("regularMarketPrice"), m.get("regularMarketTime")
+    if px is None or t is None or not LOW <= float(px) <= HIGH:
+        return None
+    f = lambda k: float(m[k]) if m.get(k) is not None else None  # noqa: E731
+    return Quote(float(px), f("chartPreviousClose") or f("previousClose"), f("regularMarketDayHigh"),
+                 f("regularMarketDayLow"), datetime.fromtimestamp(int(t), NY), "yahoo")
+
+
+def close_quote(series: dict[date, float]) -> Quote | None:
+    """The last daily close as a quote, when the live price can't be had."""
+    if not series:
+        return None
+    days = sorted(series)
+    last = days[-1]
+    return Quote(series[last], series[days[-2]] if len(days) > 1 else None, None, None,
+                 datetime(last.year, last.month, last.day, 16, 15, tzinfo=NY), "cboe")
+
+
+_cache: tuple[float, Quote] | None = None
+
+
+def quote(live=None, cboe=None, clock=None) -> Quote | None:
+    """The latest VIX: Yahoo's live price, else Cboe's last close. Cached for a minute. live/cboe/clock: for tests."""
+    global _cache
+    import time
+    clock = clock or time.monotonic
+    if live is None and cboe is None and _cache and clock() - _cache[0] < QUOTE_TTL_S:
+        return _cache[1]
+    live = live or (lambda: parse_quote(_get(QUOTE_URL, timeout=8).decode("utf-8", "replace")))
+    cboe = cboe or (lambda: close_quote(parse_cboe(_get(CBOE_URL, timeout=8).decode("utf-8", "replace"))))
+    q = None
+    for load in (live, cboe):
+        try:
+            q = load()
+        except Exception:  # noqa: BLE001 - try the next source
+            q = None
+        if q:
+            break
+    if q:
+        _cache = (clock(), q)
+    return q

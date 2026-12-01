@@ -98,7 +98,7 @@ def speech_text(text: str) -> str:
     t = re.sub(r"\bP\s*&\s*L\b", "P and L", t)
     t = re.sub(r"\b(\d+(?:\.\d+)?)\s*bp\b", r"\1 basis points", t)
     t = re.sub(r"\bQQQ\b", "Q Q Q", t)
-    t = re.sub(r"\bVIX\b", "the VIX", t).replace("the the VIX", "the VIX")
+    t = re.sub(r"(?<![Tt]he )\bVIX\b", "the VIX", t)
     t = re.sub(r"\bET\b", "Eastern", t)
     t = re.sub(r"\s*\n\s*", ". ", t)
     t = re.sub(r"\.\s*\.", ".", t)

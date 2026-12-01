@@ -13,7 +13,9 @@ from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta
 
 BOTS = {"swing": "Swing", "bumi": "Bumi", "orbi": "Orbi", "orb": "Orbi", "uri": "Uri"}
-TRADING = ("swing", "bumi")          # Orbi is being retired, so it stays out of summaries
+TRADING = ("swing", "bumi")
+RETIRED_TEXT = ("**Orbi** is retired. He was the first bot in the fleet (opening-range breakouts on paper), and he's "
+                "no longer running or trading. His past trades are still in the database.")
 
 GREETING = r"\b(hi|hello|hey|heya|howdy|hiya|yo|sup|whats\s*up|what'?s\s*up|wassup|greetings|good\s+(morning|afternoon|evening|day)|morning|evening)\b"
 THANKS = r"\b(thanks|thank\s*you|thx|ty|cheers|appreciate\s+it|much\s+obliged)\b"
@@ -32,6 +34,7 @@ INTENTS = [  # order matters only for the reply's layout
     ("bumi_why", r"\b(why\s+(is|isn'?t|hasn'?t|has|did|didn'?t)?\s*(n'?t)?\s*bumi\b.*\b(trad|buy)|bumi'?s?\s+plan|plan\s+for\s+bumi)"),
     ("errors", r"\b(errors?|anything\s+wrong|what'?s\s+wrong|problems?|issues?|broken|fail(ed|ing|ure)?|warnings?)\b"),
     ("versions", r"\b(versions?|deploy(ed|ment)?|which\s+code|commit)\b"),
+    ("vix", r"\bvix\b|\bvolatility\s+index\b|\bfear\s+(index|gauge)\b"),
 ]
 TARGET = r"(bumi|swing|orbi|all|everything|every\s+bot|the\s+bots|the\s+fleet|fleet)"
 COMMAND = re.compile(rf"\b(pause|resume|unpause|flatten|stop|halt|freeze|start|restart)\s+{TARGET}\b")
@@ -388,6 +391,42 @@ def bumi_why(ctx) -> str:
             "average plus an oversold close, and none qualified. That is Bumi working as designed; it re-checks after every close.")
 
 
+def _bumi_vix_lines() -> tuple[float, float]:
+    try:
+        from app import paths
+        cfg = json.loads((paths.CONFIG_DIR / "strategies" / "bumi.json").read_text())
+        return float(cfg["entry"]["vix_above"]), float(cfg["core"]["vix_below"])
+    except Exception:  # noqa: BLE001
+        return 20.0, 20.0
+
+
+def vix_level(v: float) -> str:
+    return "low" if v < 15 else "normal" if v < 20 else "elevated" if v < 30 else "high"
+
+
+def vix_text(ctx) -> str:
+    q = ctx.vix()
+    if q is None:
+        return "I couldn't get the VIX just now. Try again in a minute."
+    if q.source == "cboe":
+        when = f"at the close on {q.at:%a %b} {q.at.day} (the live price wasn't available)"
+    elif q.at.date() == ctx.now.date():
+        when = f"as of {q.at:%-I:%M %p} ET"
+    else:
+        when = f"at {q.at:%A}'s close" if (ctx.now.date() - q.at.date()).days < 7 else f"on {q.at:%b} {q.at.day}"
+    text = f"The VIX is **{q.price:.2f}** {when}, {vix_level(q.price)}."
+    if q.prev:
+        d = q.price - q.prev
+        text += f" {'Up' if d > 0 else 'Down' if d < 0 else 'Flat'} {abs(d):.2f} ({d / q.prev:+.1%}) from the previous close of {q.prev:.2f}."
+    if q.high is not None and q.low is not None and q.at.date() == ctx.now.date():
+        text += f" Today's range {q.low:.2f} to {q.high:.2f}."
+    above, below = _bumi_vix_lines()
+    line = f"{above:g}" if above == below else f"{below:g} / {above:g}"
+    text += (f"\n-# Bumi's line is {line}: it only buys dips with the VIX above {above:g} and counts the market as calm "
+             f"below {below:g} (with SPY above its 200-day average). It goes by the daily close, not the live price.")
+    return text
+
+
 HELP = ("Here's what I can answer straight away:\n"
         "• **How are we doing today?** or **what's the rundown?** A summary of the day so far\n"
         "• **How's this week going?** The week so far\n"
@@ -397,6 +436,7 @@ HELP = ("Here's what I can answer straight away:\n"
         "• **Weekly check** and go-live progress\n"
         "• **Why isn't Bumi trading?**\n"
         "• **Any errors?** and **versions**\n"
+        "• **What's the VIX?**\n"
         "• Commands: **pause / resume Bumi**, **pause / resume all**, **flatten Bumi / all** (I'll ask you to confirm)\n"
         "• Voice: talk to me while you're in a voice channel and I'll read my answers aloud. **Join voice**, **leave voice**, **stop talking**, "
         "**list voices**, **use the Thomas voice**, **speak faster**\n"
@@ -407,6 +447,8 @@ UNKNOWN = ("My apologies, I didn't quite catch that, and my Claude connection is
 
 
 def command_reply(verb: str, target: str) -> Reply:
+    if target == "orbi":
+        return Reply(RETIRED_TEXT + " There's nothing to " + verb + ".")
     allbots = target in ("all", "everything", "every bot", "the bots", "the fleet", "fleet")
     if verb == "flatten":
         if allbots:
@@ -442,8 +484,10 @@ def answer(a: Asked, ctx) -> Reply:
         elif i == "week":
             parts.append(week_summary(ctx, a.bot))
         elif i == "status":
-            parts.append("\n".join(f"• {bot_status(ctx, b)}" for b in (*TRADING, "orb") if _beat(ctx, b))
+            parts.append("\n".join(f"• {bot_status(ctx, b)}" for b in TRADING if _beat(ctx, b))
                          + ("\n" + "Worth a look: " + "; ".join(health_flags(ctx)) + "." if health_flags(ctx) else "\nAll systems normal."))
+        elif i == "bot" and a.bot == "orb":
+            parts.append(RETIRED_TEXT)
         elif i == "bot" and a.bot:
             text = bot_status(ctx, a.bot)
             if a.rundown and a.bot in TRADING and "trades" not in a.intents:
@@ -473,6 +517,8 @@ def answer(a: Asked, ctx) -> Reply:
             parts.append(errors_text(ctx))
         elif i == "versions":
             parts.append(versions_text(ctx))
+        elif i == "vix":
+            parts.append(vix_text(ctx))
     opener = greeting(ctx.now, a.text) if a.greet else ""
     if not parts:
         if a.greet and a.thanks:
