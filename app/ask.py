@@ -16,6 +16,12 @@ BOTS = {"swing": "Swing", "bumi": "Bumi", "orbi": "Orbi", "orb": "Orbi", "uri": 
 TRADING = ("swing", "bumi")
 RETIRED_TEXT = ("**Orbi** is retired. He was the first bot in the fleet (opening-range breakouts on paper), and he's "
                 "no longer running or trading. His past trades are still in the database.")
+ORBI_TEXT = ("**Orbi** is retired (since Dec 1, 2026). He's no longer running or trading.\n"
+             "• **What he did:** the fleet's first bot. He bought US stocks breaking out of their opening range, on paper.\n"
+             "• **Why he retired:** his baseline backtest lost money after costs (about -0.04R a trade).\n"
+             "• **Now:** no Railway service, his code is removed (kept in git history), and his Discord account stays "
+             "in the server, offline.\n"
+             "• His past trades are still in the database.")
 
 GREETING = r"\b(hi|hello|hey|heya|howdy|hiya|yo|sup|whats\s*up|what'?s\s*up|wassup|greetings|good\s+(morning|afternoon|evening|day)|morning|evening)\b"
 THANKS = r"\b(thanks|thank\s*you|thx|ty|cheers|appreciate\s+it|much\s+obliged)\b"
@@ -178,6 +184,10 @@ def parse(text: str) -> Asked:
         a.intents.remove("today")                   # "is the market open today" is the calendar
     names = [n for n in ("swing", "bumi", "orbi") if re.search(rf"\b{n}\b", t)]
     a.bot = {"orbi": "orb"}.get(names[0], names[0]) if names else None
+    if names == ["orbi"] and not a.command:
+        a.intents = ["orbi"]                        # "orbi status", "tell me about orbi": just Orbi, not the fleet
+        a.tickers = []
+        return a
     if a.bot and not a.command and BOT_TALK.search(t) and not {"bumi_why", "bumi_next"} & set(a.intents):
         a.intents.append("bot")
     if "week" in a.intents:
@@ -682,8 +692,8 @@ def answer(a: Asked, ctx) -> Reply:
         elif i == "status":
             parts.append("\n".join(f"• {bot_status(ctx, b)}" for b in TRADING if _beat(ctx, b))
                          + ("\n" + "Worth a look: " + "; ".join(health_flags(ctx)) + "." if health_flags(ctx) else "\nAll systems normal."))
-        elif i == "bot" and a.bot == "orb":
-            parts.append(RETIRED_TEXT)
+        elif i == "orbi" or (i == "bot" and a.bot == "orb"):
+            parts.append(ORBI_TEXT)
         elif i == "bot" and a.bot:
             text = bot_status(ctx, a.bot)
             if a.rundown and a.bot in TRADING and "trades" not in a.intents:

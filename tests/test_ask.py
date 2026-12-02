@@ -302,8 +302,10 @@ class Vix(unittest.TestCase):
 
 class RetiredOrbi(unittest.TestCase):
     def test_orbi_is_retired(self):
-        for q in ("how's Orbi doing", "what is orbi doing now", "is orbi trading"):
-            self.assertEqual(ask.answer(ask.parse(q), Ctx()).text, ask.RETIRED_TEXT, q)
+        for q in ("how's Orbi doing", "what is orbi doing now", "is orbi trading", "orbi status", "tell me about orbi",
+                  "Orbi?", "what happened to orbi", "orbi's P&L this week", "any errors from orbi", "who is orbi"):
+            self.assertEqual(ask.answer(ask.parse(q), Ctx()).text, ask.ORBI_TEXT, q)
+        self.assertTrue(ask.answer(ask.parse("hey uri, orbi status"), Ctx()).text.endswith(ask.ORBI_TEXT))
         for q in ("pause orbi", "flatten orbi"):
             self.assertIn("Orbi** is retired", ask.answer(ask.parse(q), Ctx()).text)
         self.assertNotIn("Orbi", ask.answer(ask.parse("status"), Ctx()).text)
