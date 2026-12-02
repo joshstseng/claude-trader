@@ -212,7 +212,8 @@ def is_cash(o, s: dict) -> bool:
 def build_orders(plan: dict, s: dict, equity: float, held: dict[str, int], closes: dict[str, float],
                  old_core: float) -> tuple[list[Order], list[str]]:
     """Pure: the next open's orders, sells first. Dip orders follow the plan's buy and sell actions; the core trades
-    only when its target weight changes, as in the backtest."""
+    only when its target weight changes, as in the backtest, or when the account is clearly off its target (an
+    earlier core order didn't fill: less than half the target held, or shares held at a 0% target)."""
     stamp, orders, notes = plan["as_of"].replace("-", ""), [], []
 
     def add(sym, side, qty, why):
@@ -241,12 +242,22 @@ def build_orders(plan: dict, s: dict, equity: float, held: dict[str, int], close
                 add(r["etf"], "buy", q, r["why"] or "dip")
     core = s["core"]["symbol"]
     new = plan["targets"].get(core, 0.0)
+    have = held.get(core, 0)
     if abs(new - old_core) > 1e-9:
         want = 0 if new == 0 else shares(new, core)
         if want is not None:
-            d = want - held.get(core, 0)
+            d = want - have
             if d:
                 add(core, "buy" if d > 0 else "sell", abs(d), f"core to {new:.0%}")
+    elif new == 0 and have > 0:
+        add(core, "sell", have, "core to 0% (repair: still held)")
+        notes.append(f"{core}: the core target is 0% but {have} shares are held, so they're sold")
+    elif new > 0:
+        want = shares(new, core)
+        if want and have < want / 2:
+            add(core, "buy", want - have, f"core to {new:.0%} (repair)")
+            notes.append(f"{core}: the core should be {new:.0%} but only {have} shares are held "
+                         f"(an earlier order didn't fill), so {want - have} are bought")
     orders.sort(key=lambda o: o.side != "sell")
     return orders, notes
 

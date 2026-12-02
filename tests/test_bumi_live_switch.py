@@ -56,7 +56,7 @@ class Sizing(Base):
         self.assertEqual(rec["mode"], "live")
 
     def test_sanity_check_drops_buys_that_would_borrow(self):
-        b = Broker(held={"QQQ": 100}, equity=50000.0)                  # $50k of QQQ already, no cash left
+        b = Broker(held={"SSO": 500}, equity=50000.0)                  # $50k of SSO already, no cash left
         with mock.patch.dict(os.environ, {}, clear=True):
             rec = L.decide(plan(actions={"QQQ": "buy"}, targets={"QLD": .25}), S, self.state, PX, "paper", b)
         self.assertFalse([o for o in rec["orders"] if o["side"] == "buy"])

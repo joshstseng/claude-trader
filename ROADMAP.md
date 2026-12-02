@@ -31,7 +31,7 @@ Swing and Bumi on paper              Discord)          (Swing + Bumi)       tiny
 |---|---|---|
 | 1a–2 | Orbi: alerts, paper orders, backtests | ✅ Done · Orbi retired 2026-12-01 (no edge after costs) |
 | 2b | Bot fleet: shared database, Uri, one service per bot | ✅ Done · Swing and Bumi trade on it |
-| 3 | Ask Uri: plain-language questions in Discord | 🟨 Free answers, commands, error capture and voice are live · Claude fallback waits for an API key |
+| 3 | Ask Uri: plain-language questions in Discord | ✅ Free answers, commands, error capture and voice are live · Claude fallback optional, not planned |
 | 4 | Hands-off on paper (Swing + Bumi) | 🟨 Running since Nov 20–22 · gate below |
 | 5 | Hands-off with real money | ⬜ Bumi first, after Step 4's gate |
 | 5b | Uri as the money manager | ⬜ When Swing goes live on futures |
@@ -82,8 +82,9 @@ forex and gold, Swing on forex. Reports in `plans/`. The one robust edge found i
    resume or flatten Swing, Bumi or all. Voice: Uri reads replies aloud in a voice channel.
 2. **Error capture** ✅ Each bot saves its recent warnings and errors to the shared database, so Uri can answer "any
    errors?" with the real text.
-3. **Claude fallback** ⬜ Questions Uri can't answer for free go to Claude (Haiku by default, Sonnet for
-   investigations, about 30 a day). Waits until you add an Anthropic API key to Railway.
+3. **Claude fallback** (optional, not planned; 2026-12-02) Questions Uri can't answer for free would go to Claude.
+   Only worth building if you keep asking Uri things it can't answer; a question that comes up often is better as a
+   free rule-based answer. Needs an Anthropic API key in Railway.
 4. **Later, maybe: hand off to Claude Code** for a fix, which still gets tested and deployed through Claude Code.
 
 **Guardrails:** read-only except the emergency commands, which always ask you to confirm first; only you can ask; keys
@@ -168,6 +169,8 @@ Added to Uri, not a new bot:
 | 2026-12-01 | **Split:** start live at 75/25 (Bumi / Swing v1.1); later 50/50 with Swing sized off 1.5x the total, once Swing's live futures results pass the checks in Step 5 |
 | 2026-12-01 | **Bumi's go-live gate:** 2 real paper trades, or paper through Nov–Dec 2026, whichever comes first; earliest live is January 2027 |
 | 2026-12-01 | **Orbi retired:** Railway service removed, code removed (in git history), Discord bot kept offline, trades kept in the database. Swing gets its own pause / resume / flatten like Bumi |
+| 2026-12-02 | **Claude fallback for Ask Uri is optional**, not planned: the bots trade by fixed rules and Uri's free answers cover what's asked; AI stays in building and research (Claude Code), out of the trading loop |
+| 2026-12-02 | **Bumi fills:** an opening-auction order that expires unfilled gets a backup market order at 9:35; the core is re-bought (or sold) when the account is clearly off its target |
 
 ---
 

@@ -153,6 +153,28 @@ class Routine(Base):
         self.assertIn("3/124", L.confirm("2026-11-20", self.state, b)[0])
 
 
+class CoreRepair(unittest.TestCase):
+    """2026-12-02: the core buy expired, but Bumi had already marked the core as 50%, so the next plan skipped it."""
+    def orders(self, held, old_core, target):
+        return L.build_orders(plan(targets={"QQQ": target} if target else {}), S, 50000.0, held, PX, old_core)
+
+    def test_missing_core_is_bought_again(self):
+        o, notes = self.orders({}, .5, .5)
+        self.assertEqual([(x.sym, x.side) for x in o], [("QQQ", "buy")])
+        self.assertIn("repair", o[0].why)
+        self.assertTrue(any("didn't fill" in n for n in notes))
+
+    def test_core_held_is_left_alone(self):
+        want = L.build_orders(plan(targets={"QQQ": .5}), S, 50000.0, {}, PX, 0.0)[0][0].qty
+        self.assertEqual(self.orders({"QQQ": want}, .5, .5)[0], [])
+        self.assertEqual(self.orders({"QQQ": want - 3}, .5, .5)[0], [])     # small drift is not a repair
+
+    def test_core_left_over_at_zero_is_sold(self):
+        o, _ = self.orders({"QQQ": 40}, 0.0, 0.0)
+        self.assertEqual([(x.sym, x.side, x.qty) for x in o], [("QQQ", "sell", 40)])
+        self.assertEqual(self.orders({}, 0.0, 0.0)[0], [])
+
+
 class Backup(Base):
     """Alpaca paper expired both market-on-open orders on 2026-12-02: a plain market order covers what's missing."""
     def sent(self, **kw):
