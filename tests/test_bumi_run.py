@@ -109,6 +109,42 @@ class Orders(Harness):
         self.tick(r, at(MON, 9, 36))
         self.assertEqual(sum("filled" in p[1] for p in self.posts), 1)
 
+    def test_expired_opening_order_is_covered_by_a_market_order(self):
+        self.seed()
+        self.broker.expire, self.broker.market_fills = True, False
+        r = self.routine()
+        self.tick(r, at(MON, 9, 5))
+        self.tick(r, at(MON, 9, 35))
+        self.assertEqual(len(self.broker.market), 1)
+        self.assertFalse(any("need a look" in p[1] for p in self.posts))
+        self.broker.orders[self.broker.market[0][3]] = {"status": "filled", "filled_qty": self.broker.market[0][2], "filled_price": 101.0}
+        self.tick(r, at(MON, 9, 36))
+        self.tick(r, at(MON, 9, 37))
+        done = [p for p in self.posts if "filled" in p[1] and "✅" in p[1]]
+        self.assertEqual(len(done), 1)
+        self.assertIn("backup market order", done[0][1])
+
+    def test_unfilled_backup_is_reported_at_ten(self):
+        self.seed()
+        self.broker.expire, self.broker.market_fills = True, False
+        r = self.routine()
+        self.tick(r, at(MON, 9, 5))
+        self.tick(r, at(MON, 9, 35))
+        self.tick(r, at(MON, 9, 59))
+        self.assertFalse(any("need a look" in p[1] for p in self.posts))
+        self.tick(r, at(MON, 10, 0))
+        self.assertEqual(sum("need a look" in p[1] for p in self.posts), 1)
+
+    def test_paused_bot_sends_no_backup(self):
+        self.seed()
+        self.broker.expire = True
+        r = self.routine()
+        self.tick(r, at(MON, 9, 5))
+        self.pause = True
+        self.tick(r, at(MON, 9, 35))
+        self.assertFalse(hasattr(self.broker, "market"))
+        self.assertEqual(sum("need a look" in p[1] for p in self.posts), 1)
+
     def test_global_pause_blocks_send(self):
         self.seed()
         self.pause = True

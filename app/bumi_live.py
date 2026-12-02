@@ -34,6 +34,8 @@ AFTER_CLOSE_MIN = 30          # final bars: Alpaca's free plan can't read the la
 SEND_AT = dtime(9, 0)
 LAST_SEND = dtime(9, 27)
 CONFIRM_AFTER = dtime(9, 35)
+CONFIRM_BY = dtime(10, 0)         # stop waiting for backup market orders and report what's missing
+ENDED = {"expired", "canceled", "rejected", "done_for_day"}   # an order that will fill no more
 CASH_BUFFER = 0.005            # sizes buys slightly under target, so a gap up can't overspend the account
 STATE_FILE = paths.bot_dir("bumi") / "data" / "bumi_state.json"
 
@@ -153,6 +155,15 @@ class AlpacaBumi:
         from alpaca.trading.enums import OrderSide, TimeInForce
         from alpaca.trading.requests import MarketOrderRequest
         o = self.t.submit_order(MarketOrderRequest(symbol=sym, qty=qty, time_in_force=TimeInForce.OPG,
+                                                   side=OrderSide.BUY if side == "buy" else OrderSide.SELL,
+                                                   client_order_id=client_id))
+        return getattr(o.status, "value", str(o.status))
+
+    def submit_market(self, sym: str, side: str, qty: int, client_id: str) -> str:
+        """The backup: a plain market order for the day, when the opening-auction order didn't fill."""
+        from alpaca.trading.enums import OrderSide, TimeInForce
+        from alpaca.trading.requests import MarketOrderRequest
+        o = self.t.submit_order(MarketOrderRequest(symbol=sym, qty=qty, time_in_force=TimeInForce.DAY,
                                                    side=OrderSide.BUY if side == "buy" else OrderSide.SELL,
                                                    client_order_id=client_id))
         return getattr(o.status, "value", str(o.status))
@@ -413,20 +424,50 @@ def reconcile(state: State, broker, s: dict, today: str) -> list[str]:
     return notes
 
 
-def confirm(prev_session: str, state: State, broker, fill_day: str | None = None, s: dict | None = None) -> list[str]:
-    """After the open: every order filled in full? Books the fills. Returns the problems (empty is clean)."""
+def confirm(prev_session: str, state: State, broker, fill_day: str | None = None, s: dict | None = None,
+            backup: bool = False, final: bool = True) -> list[str]:
+    """After the open: every order filled in full? Returns the problems (empty is clean).
+
+    backup: an opening-auction order that ended (expired, cancelled...) with shares missing gets a plain market order
+    for the rest (Alpaca's paper accounts often expire market-on-open orders unfilled; seen 2026-12-02).
+    final: report what's missing now. If False and a backup is still working, nothing is booked and the record stays
+    unconfirmed, so the caller checks again a minute later."""
     rec = state.day(prev_session)
     if rec is None or rec.get("mode") not in ORDERS or not rec["sent"]:
         return []
-    problems = []
+    problems, waiting = [], False
     for o in rec["orders"]:
         have = broker.order(o["client_id"])
         if not have:
             problems.append(f"{o['sym']} {o['side']}: order not found")
             continue
-        o["status"], o["filled_qty"], o["filled_price"] = have["status"], have["filled_qty"], have["filled_price"]
-        if have["status"] != "filled" or have["filled_qty"] != o["qty"]:
-            problems.append(f"{o['sym']} {o['side']}: {have['status']}, {have['filled_qty']}/{o['qty']} filled")
+        o["status"], o["opg_filled"], o["opg_price"] = have["status"], have["filled_qty"], have["filled_price"]
+        missing = o["qty"] - have["filled_qty"]
+        if missing > 0 and have["status"] not in ENDED:
+            waiting = True                             # the opening order is still working
+        if missing > 0 and backup and not o.get("backup_id") and have["status"] in ENDED:
+            o["backup_id"], o["backup_qty"] = o["client_id"] + "-mkt", missing
+            try:
+                o["backup_status"] = broker.submit_market(o["sym"], o["side"], missing, o["backup_id"])
+            except Exception as e:  # noqa: BLE001 - reported below as missing shares
+                o["backup_status"] = f"failed: {type(e).__name__}"
+            state.save()
+        qty, cost = have["filled_qty"], have["filled_qty"] * (have["filled_price"] or 0)
+        b = broker.order(o["backup_id"]) if o.get("backup_id") else None
+        if b:
+            o["backup_status"] = b["status"]
+            qty, cost = qty + b["filled_qty"], cost + b["filled_qty"] * (b["filled_price"] or 0)
+            if b["status"] not in ENDED and b["status"] != "filled":
+                waiting = True
+        o["filled_qty"], o["filled_price"] = qty, (cost / qty if qty else None)
+        if qty != o["qty"] or (have["status"] != "filled" and not b):
+            label = f"{have['status']}, {have['filled_qty']}/{o['qty']} filled"
+            if o.get("backup_id"):
+                label += f"; backup market order {o.get('backup_status')}, {qty}/{o['qty']} filled in all"
+            problems.append(f"{o['sym']} {o['side']}: {label}")
+    if waiting and not final:
+        state.save()
+        return []
     if s is not None and not rec.get("booked"):
         for o in rec["orders"]:
             if o.get("filled_qty") and o.get("filled_price"):

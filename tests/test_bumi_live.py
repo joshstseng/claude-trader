@@ -26,9 +26,19 @@ class Broker:
     def order(self, cid):
         return self.orders.get(cid)
 
+    expire = False      # True: the opening-auction order expires unfilled, as Alpaca paper did on 2026-12-02
+    market_fills = True
+
     def submit_opg(self, sym, side, qty, cid):
         self.sent.append((sym, side, qty, cid))
-        self.orders[cid] = {"status": "filled", "filled_qty": qty, "filled_price": 100.0}
+        self.orders[cid] = ({"status": "expired", "filled_qty": 0, "filled_price": None} if self.expire
+                            else {"status": "filled", "filled_qty": qty, "filled_price": 100.0})
+        return "accepted"
+
+    def submit_market(self, sym, side, qty, cid):
+        self.market = getattr(self, "market", []) + [(sym, side, qty, cid)]
+        self.orders[cid] = ({"status": "filled", "filled_qty": qty, "filled_price": 101.0} if self.market_fills
+                            else {"status": "accepted", "filled_qty": 0, "filled_price": None})
         return "accepted"
 
 
@@ -141,6 +151,57 @@ class Routine(Base):
         self.assertEqual(L.confirm("2026-11-20", self.state, b), [])
         b.orders["bumi-20261120-QLD-buy"] = {"status": "partially_filled", "filled_qty": 3, "filled_price": 100.0}
         self.assertIn("3/124", L.confirm("2026-11-20", self.state, b)[0])
+
+
+class Backup(Base):
+    """Alpaca paper expired both market-on-open orders on 2026-12-02: a plain market order covers what's missing."""
+    def sent(self, **kw):
+        b = Broker()
+        for k, v in kw.items():
+            setattr(b, k, v)
+        L.decide(plan(actions={"QQQ": "buy"}, targets={"QLD": .25}), S, self.state, PX, "paper", b)
+        L.send("2026-11-20", AT_9, self.state, "paper", b)
+        return b
+
+    def test_expired_opening_order_gets_a_market_order_and_books_it(self):
+        b = self.sent(expire=True)
+        self.assertEqual(L.confirm("2026-11-20", self.state, b, "2026-11-23", S, backup=True, final=False), [])
+        self.assertEqual(b.market, [("QLD", "buy", 124, "bumi-20261120-QLD-buy-mkt")])
+        rec = self.state.day("2026-11-20")
+        self.assertTrue(rec["confirmed"])
+        self.assertEqual((rec["orders"][0]["filled_qty"], rec["orders"][0]["filled_price"]), (124, 101.0))
+        self.assertEqual(self.state.ledger["open"]["QLD"]["qty"], 124)
+
+    def test_waits_for_a_working_backup_then_books_once(self):
+        b = self.sent(expire=True, market_fills=False)
+        self.assertEqual(L.confirm("2026-11-20", self.state, b, "2026-11-23", S, backup=True, final=False), [])
+        self.assertFalse(self.state.day("2026-11-20")["confirmed"])
+        self.assertEqual(L.confirm("2026-11-20", self.state, b, "2026-11-23", S, backup=True, final=False), [])
+        self.assertEqual(len(b.market), 1)                 # never a second backup
+        b.orders["bumi-20261120-QLD-buy-mkt"] = {"status": "filled", "filled_qty": 124, "filled_price": 102.0}
+        self.assertEqual(L.confirm("2026-11-20", self.state, b, "2026-11-23", S, backup=True, final=False), [])
+        self.assertEqual(len(self.state.ledger["fills"]), 1)
+
+    def test_partial_opening_fill_tops_up_the_rest(self):
+        b = self.sent()
+        b.orders["bumi-20261120-QLD-buy"] = {"status": "expired", "filled_qty": 24, "filled_price": 100.0}
+        self.assertEqual(L.confirm("2026-11-20", self.state, b, "2026-11-23", S, backup=True), [])
+        self.assertEqual(b.market[0][2], 100)
+        o = self.state.day("2026-11-20")["orders"][0]
+        self.assertAlmostEqual(o["filled_price"], (24 * 100 + 100 * 101) / 124)
+
+    def test_no_backup_when_paused_or_by_default(self):
+        b = self.sent(expire=True)
+        p = L.confirm("2026-11-20", self.state, b, "2026-11-23", S, backup=False)
+        self.assertEqual(p, ["QLD buy: expired, 0/124 filled"])
+        self.assertFalse(hasattr(b, "market"))
+        self.assertEqual(self.state.ledger["fills"], [])
+
+    def test_cutoff_reports_a_backup_still_working(self):
+        b = self.sent(expire=True, market_fills=False)
+        p = L.confirm("2026-11-20", self.state, b, "2026-11-23", S, backup=True, final=True)
+        self.assertIn("backup market order accepted, 0/124", p[0])
+        self.assertTrue(self.state.day("2026-11-20")["confirmed"])
 
 
 class Align(unittest.TestCase):

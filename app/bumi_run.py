@@ -160,7 +160,7 @@ class Routine:
             await self.send(key, now, rec)
         if rec and rec["mode"] in L.ORDERS and rec["sent"] and not rec["confirmed"] and rec["orders"] \
                 and t >= session.at(L.CONFIRM_AFTER):
-            await self.confirm(key, rec, t.date().isoformat())
+            await self.confirm(key, rec, t.date().isoformat(), final=t >= session.at(L.CONFIRM_BY))
 
     async def hand_in_report(self, day: date) -> None:
         """Uri's daily summary waits for every bot, so this goes in on time, before the 4:30 PM decision."""
@@ -259,17 +259,21 @@ class Routine:
         return any(r["mode"] in L.ORDERS and r["sent"] and r["orders"] and not r["confirmed"]
                    for r in self.state.doc["days"].values())
 
-    async def confirm(self, key: str, rec: dict, fill_day: str | None = None) -> None:
+    async def confirm(self, key: str, rec: dict, fill_day: str | None = None, final: bool = True) -> None:
         try:
-            problems = await asyncio.to_thread(L.confirm, key, self.state, self.broker, fill_day, self.s)
+            backup = not await asyncio.to_thread(self.paused)
+            problems = await asyncio.to_thread(L.confirm, key, self.state, self.broker, fill_day, self.s, backup, final)
         except Exception:  # noqa: BLE001
             log.warning("fill check failed, will retry", exc_info=True)
             return
+        if not rec["confirmed"]:
+            return                                     # a backup market order is still working; check next minute
         if problems:
             await self.post("system", "⚠️ **Bumi's fills need a look**\n" + "\n".join(problems), True)
         else:
             lines = [f"`{o['side']} {o['filled_qty']} {o['sym']}`" + (" (T-bills)" if L.is_cash(o, self.s) else "")
-                     + f" at ${o['filled_price']:,.2f}" for o in rec["orders"]]
+                     + f" at ${o['filled_price']:,.2f}" + (" (backup market order)" if o.get("backup_id") else "")
+                     for o in rec["orders"]]
             await self.post("system", "✅ **Bumi's orders filled**\n" + "\n".join(lines), False)
 
     def status_text(self) -> str:
