@@ -30,12 +30,12 @@ class Text(unittest.TestCase):
         text, details = weekly.weekly_text(date(2026, 11, 30), date(2026, 12, 4), [sw(d) for d in days], [sw(d) for d in days],
                                            [bu(d) for d in days], [bu(d) for d in days], 5)
         self.assertTrue(text.startswith("📈 **Weekly check · Nov 30 – Dec 4**"))
-        self.assertIn("**Swing** · ✅ on track", text)
+        self.assertIn("**Gambi** (AKA Swing) · ✅ on track", text)
         self.assertIn("5 trades (model 5) · paper **+$50** vs model +$40 · fills 0.3 bp worse than the model", text)
         self.assertIn("Go-live: week 1 of 6 · 5 of 30 trades", text)
         self.assertIn("**Bumi** · ⏳ waiting for its rules", text)
         self.assertIn("plans made 5 of 5 days", text)
-        self.assertEqual([b for b, _ in details], ["Swing", "Bumi"])
+        self.assertEqual([b for b, _ in details], ["Gambi", "Bumi"])
 
     def test_flags(self):
         week = [sw("2026-12-01", slips=(2.5, 2.0), flat=False, halt="daily loss limit hit"), sw("2026-12-02", pt=3, mt=1)]

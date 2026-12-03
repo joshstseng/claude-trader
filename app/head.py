@@ -13,7 +13,7 @@ What it does:
     /resume-all     lifts it (a bot's own /pause stays as it was)
     /flatten-all    global pause + a "flatten" command in the shared database; each bot closes its own
     /pause-bumi, /resume-bumi, /flatten-bumi   Bumi-only controls through the same commands table
-    /pause-swing, /resume-swing, /flatten-swing   the same for Swing
+    /pause-gambi, /resume-gambi, /flatten-gambi   the same for Gambi (Swing's Discord name; the -swing names work too)
     /journal        every bot's paper trades and fills as two CSV files (app/journal.py)
                     account with its own keys and answers; the head reports who did what
     #live-trades    while no bot has a trade open, one light "no live trades" message (a new line each
@@ -94,8 +94,11 @@ NAMES: dict[str, str] = {}      # bot id -> its Discord name (from the heartbeat
 INSTANCE = (os.environ.get("RAILWAY_DEPLOYMENT_ID") or f"pid{os.getpid()}")[:12]
 
 
+DISPLAY = {"swing": "Gambi"}    # Swing's Discord name since 2026-12-03 ("Gambi" or "Swing" both work); the strategy is still Swing v1.1
+
+
 def bot_name(bot_id: str) -> str:
-    return NAMES.get(bot_id) or ("Head bot" if bot_id == HEAD else f"{bot_id.upper()} bot")
+    return DISPLAY.get(bot_id) or NAMES.get(bot_id) or ("Head bot" if bot_id == HEAD else f"{bot_id.upper()} bot")
 
 
 def active_beats(trade_log) -> list:
@@ -117,6 +120,7 @@ def find_bot(beats, query: str) -> str | None:
     q = (query or "all").strip().lower()
     if q in ("all", "fleet", "*"):
         return "all"
+    q = {"gambi": "swing", "gambi bot": "swing"}.get(q, q)
     for r in beats:
         names = {r["bot"].lower(), bot_name(r["bot"]).lower()}
         try:
@@ -943,7 +947,7 @@ def make_head_bot(cfg: HeadSettings, trade_log: tradelog.TradeLog, calendar):
             tree = self.tree
             owner = app_commands.check(lambda i: i.user.id == cfg.owner_id)
 
-            @tree.command(name="status", description="A bot's status by name (e.g. Swing, Bumi, Uri), or all of them")
+            @tree.command(name="status", description="A bot's status by name (e.g. Gambi, Bumi, Uri), or all of them")
             @app_commands.describe(bot="a bot's name, or all (the default)")
             @owner
             async def status(interaction: discord.Interaction, bot: str = "all"):
@@ -991,7 +995,7 @@ def make_head_bot(cfg: HeadSettings, trade_log: tradelog.TradeLog, calendar):
                 await interaction.followup.send(text)
 
             @tree.command(name="journal", description="Download every paper trade and fill as spreadsheet files (CSV)")
-            @app_commands.describe(bot="a bot's name (e.g. Swing, Bumi), or all (the default)",
+            @app_commands.describe(bot="a bot's name (e.g. Gambi, Bumi), or all (the default)",
                                    start="first day to include, as YYYY-MM-DD (default: since paper trading began)")
             @owner
             async def journal_cmd(interaction: discord.Interaction, bot: str = "all", start: str = ""):
@@ -999,6 +1003,7 @@ def make_head_bot(cfg: HeadSettings, trade_log: tradelog.TradeLog, calendar):
                 from app import journal
                 await interaction.response.defer(ephemeral=True)
                 which = None if bot.strip().lower() in ("", "all") else bot.strip().lower()
+                which = {"gambi": "swing"}.get(which, which)
                 if start.strip():
                     try:
                         start_day = date.fromisoformat(start.strip()).isoformat()
@@ -1017,7 +1022,7 @@ def make_head_bot(cfg: HeadSettings, trade_log: tradelog.TradeLog, calendar):
                 await interaction.followup.send(
                     text[:1990], files=[discord.File(io.BytesIO(data), filename=f"journal-{which or 'all'}-{stamp}.zip")], ephemeral=True)
 
-            @tree.command(name="pause-bumi", description="Pause only Bumi: no new orders, positions kept (Swing unaffected)")
+            @tree.command(name="pause-bumi", description="Pause only Bumi: no new orders, positions kept (Gambi unaffected)")
             @owner
             async def pause_bumi(interaction: discord.Interaction):
                 await interaction.response.defer()
@@ -1040,28 +1045,35 @@ def make_head_bot(cfg: HeadSettings, trade_log: tradelog.TradeLog, calendar):
                 await interaction.response.defer()
                 await interaction.followup.send(await self.bot_command("flatten:bumi", "bumi", str(interaction.user.id)))
 
-            @tree.command(name="pause-swing", description="Pause only Swing: no new entries, an open trade keeps its stop (Bumi unaffected)")
-            @owner
-            async def pause_swing(interaction: discord.Interaction):
-                await interaction.response.defer()
-                await interaction.followup.send(await self.bot_command("pause:swing", "swing", str(interaction.user.id)))
+            def swing_controls(alias: str) -> None:
+                """/pause-<alias>, /resume-<alias>, /flatten-<alias>: registered for both of Gambi's names (Gambi, Swing)."""
+                @tree.command(name=f"pause-{alias}",
+                              description="Pause only Gambi (AKA Swing): no new entries, an open trade keeps its stop (Bumi unaffected)")
+                @owner
+                async def pause_swing(interaction: discord.Interaction):
+                    await interaction.response.defer()
+                    await interaction.followup.send(await self.bot_command("pause:swing", "swing", str(interaction.user.id)))
 
-            @tree.command(name="resume-swing", description="Lift Swing's own pause")
-            @owner
-            async def resume_swing(interaction: discord.Interaction):
-                await interaction.response.defer()
-                await interaction.followup.send(await self.bot_command("resume:swing", "swing", str(interaction.user.id)))
+                @tree.command(name=f"resume-{alias}", description="Lift Gambi's (AKA Swing's) own pause")
+                @owner
+                async def resume_swing(interaction: discord.Interaction):
+                    await interaction.response.defer()
+                    await interaction.followup.send(await self.bot_command("resume:swing", "swing", str(interaction.user.id)))
 
-            @tree.command(name="flatten-swing", description="KILL SWITCH for Swing only: close its position and orders, then pause it")
-            @app_commands.describe(confirm='type "yes" to close Swing\'s position now')
-            @owner
-            async def flatten_swing(interaction: discord.Interaction, confirm: str):
-                if confirm.strip().lower() != "yes":
-                    await interaction.response.send_message(
-                        "Nothing done. Type `/flatten-swing confirm:yes` to close Swing's position.", ephemeral=True)
-                    return
-                await interaction.response.defer()
-                await interaction.followup.send(await self.bot_command("flatten:swing", "swing", str(interaction.user.id)))
+                @tree.command(name=f"flatten-{alias}",
+                              description="KILL SWITCH for Gambi (AKA Swing) only: close its position and orders, then pause it")
+                @app_commands.describe(confirm='type "yes" to close Gambi\'s position now')
+                @owner
+                async def flatten_swing(interaction: discord.Interaction, confirm: str):
+                    if confirm.strip().lower() != "yes":
+                        await interaction.response.send_message(
+                            f"Nothing done. Type `/flatten-{alias} confirm:yes` to close Gambi's position.", ephemeral=True)
+                        return
+                    await interaction.response.defer()
+                    await interaction.followup.send(await self.bot_command("flatten:swing", "swing", str(interaction.user.id)))
+
+            for alias in ("gambi", "swing"):
+                swing_controls(alias)
 
             @tree.error
             async def on_error(interaction: discord.Interaction, error: app_commands.AppCommandError):

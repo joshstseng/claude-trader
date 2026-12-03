@@ -61,7 +61,7 @@ def swing_section(week: list[dict], everything: list[dict]) -> tuple[str, str, l
     trades = sum(r["paper_trades"] for r in everything)
     all_slip = _avg(_slips(everything))
     ap, am = sum(r["paper_pnl"] for r in everything), sum(r["model_pnl"] for r in everything)
-    head = [f"**Swing** · {'⚠️ needs a look' if flags else '✅ on track'}",
+    head = [f"**Gambi** (AKA Swing) · {'⚠️ needs a look' if flags else '✅ on track'}",
             f"  {pt} trade{'' if pt == 1 else 's'} (model {mt}) · paper **{_usd(p)}** vs model {_usd(m)}"
             + (f" · fills {_bp(slip)}" if slip is not None else ""),
             f"  Go-live: week {weeks} of {SWING_WEEKS} · {trades} of {SWING_TRADES} trades"
@@ -114,4 +114,4 @@ def weekly_text(first: date, last: date, swing_week, swing_all, bumi_week, bumi_
     sh, sd, _ = swing_section(swing_week, swing_all)
     bh, bd, _ = bumi_section(bumi_week, bumi_all, sessions)
     text = f"📈 **Weekly check · {first:%b %-d} – {last:%b %-d}**\n\n{sh}\n\n{bh}\n\n-# Paper vs the backtest model · details in the thread"
-    return text, [("Swing", sd), ("Bumi", bd)]
+    return text, [("Gambi", sd), ("Bumi", bd)]

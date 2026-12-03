@@ -12,8 +12,9 @@ import re
 from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta
 
-BOTS = {"swing": "Swing", "bumi": "Bumi", "orbi": "Orbi", "orb": "Orbi", "uri": "Uri"}
+BOTS = {"swing": "Gambi", "gambi": "Gambi", "bumi": "Bumi", "orbi": "Orbi", "orb": "Orbi", "uri": "Uri"}
 TRADING = ("swing", "bumi")
+ALIAS = {"gambi": "swing"}       # Gambi is Swing's Discord name (2026-12-03); the bot id and strategy stay "swing"
 RETIRED_TEXT = ("**Orbi** is retired. He was the first bot in the fleet (opening-range breakouts on paper), and he's "
                 "no longer running or trading. His past trades are still in the database.")
 ORBI_TEXT = ("**Orbi** is retired (since Dec 1, 2026). He's no longer running or trading.\n"
@@ -47,16 +48,16 @@ INTENTS = [  # order matters only for the reply's layout
                   r"\bnext\s+(bumi\s+)?plan\b|\bbumi'?s\s+next\b"),
     ("last_week", r"\b(last|previous|past)\s+week'?s?\b"),
 ]
-TARGET = r"(bumi|swing|orbi|all|everything|every\s+bot|the\s+bots|the\s+fleet|fleet)"
+TARGET = r"(bumi|swing|gambi|orbi|all|everything|every\s+bot|the\s+bots|the\s+fleet|fleet)"
 COMMAND = re.compile(rf"\b(pause|resume|unpause|flatten|stop|halt|freeze|start|restart)\s+{TARGET}\b")
-PASSIVE = re.compile(r"\b(?P<t>bumi|swing|orbi|all|everything|every\s+bot|the\s+bots|the\s+fleet|fleet)\s+"
+PASSIVE = re.compile(r"\b(?P<t>bumi|swing|gambi|orbi|all|everything|every\s+bot|the\s+bots|the\s+fleet|fleet)\s+"
                      r"(?:needs\s+to|has\s+to|ought\s+to|is\s+going\s+to|should|must|can)\s+(?:be|get)\s+"
                      r"(?P<v>paused|resumed|unpaused|flattened|stopped)\b")
 VERB = {"pause": "pause", "stop": "pause", "halt": "pause", "freeze": "pause", "paused": "pause", "stopped": "pause",
         "resume": "resume", "unpause": "resume", "start": "resume", "restart": "resume", "resumed": "resume", "unpaused": "resume",
         "flatten": "flatten", "flattened": "flatten"}
-BOT_TALK = re.compile(r"\b(swing|bumi|orbi)\b.*\b(doing|status|up\s+to|in\s+a\s+trade|position|trading|holding|now|today|ok|okay)\b|"
-                      r"\b(how'?s|how\s+is|what'?s|what\s+is|is)\s+(swing|bumi|orbi)\b")
+BOT_TALK = re.compile(r"\b(swing|gambi|bumi|orbi)\b.*\b(doing|status|up\s+to|in\s+a\s+trade|position|trading|holding|now|today|ok|okay)\b|"
+                      r"\b(how'?s|how\s+is|what'?s|what\s+is|is)\s+(swing|gambi|bumi|orbi)\b")
 
 
 @dataclass
@@ -161,11 +162,11 @@ def parse(text: str) -> Asked:
                                    else "stop" if VOICE_STOP.search(t) else None))
     m = COMMAND.search(t)
     if m and not re.search(rf"\b(why|what|how|when)\b[^.?!]*\b{m.group(1)}", t):
-        a.command = (VERB[m.group(1)], m.group(2))
+        a.command = (VERB[m.group(1)], ALIAS.get(m.group(2), m.group(2)))
     else:
         p = PASSIVE.search(t)
         if p and not re.match(r"^\s*(why|what|how|when)\b", t):
-            a.command = (VERB[p.group("v")], p.group("t"))
+            a.command = (VERB[p.group("v")], ALIAS.get(p.group("t"), p.group("t")))
     for name, rx in INTENTS:
         if re.search(rx, t):
             a.intents.append(name)
@@ -182,7 +183,7 @@ def parse(text: str) -> Asked:
                 a.intents.remove(i)
     if "calendar" in a.intents and "today" in a.intents:
         a.intents.remove("today")                   # "is the market open today" is the calendar
-    names = [n for n in ("swing", "bumi", "orbi") if re.search(rf"\b{n}\b", t)]
+    names = list(dict.fromkeys(ALIAS.get(n, n) for n in ("swing", "gambi", "bumi", "orbi") if re.search(rf"\b{n}\b", t)))
     a.bot = {"orbi": "orb"}.get(names[0], names[0]) if names else None
     if names == ["orbi"] and not a.command:
         a.intents = ["orbi"]                        # "orbi status", "tell me about orbi": just Orbi, not the fleet
@@ -283,15 +284,15 @@ def plain(bot: str, line: str, n: dict) -> str:
     """Turn a bot's status line into a sentence."""
     if bot == "swing":
         if "off today" in line:
-            return "Swing is off today (shortened session)."
+            return "Gambi is off today (shortened session)."
         if "waiting for the session" in line or "before the open" in line:
-            return "Swing is waiting for the session to start."
+            return "Gambi is waiting for the session to start."
         m = re.search(r"Swing v1\.1 (long|short|flat)", line)
         if m:
             what = {"long": "is long QQQ", "short": "is short QQQ", "flat": "is flat and watching for a breakout"}[m.group(1)]
             extra = " It has stopped trading for today." if "stopped for today" in line else \
                     " Its live bars are down, so new trades are on hold." if "no live bars" in line else ""
-            return f"Swing {what}.{extra}"
+            return f"Gambi {what}.{extra}"
     if bot == "bumi":
         m = re.search(r"last plan (\d{4}-\d{2}-\d{2}) · VIX ([\d.]+) · (calm|not calm) · (\d+) orders?", line)
         if m:
@@ -308,12 +309,14 @@ def plain(bot: str, line: str, n: dict) -> str:
     return line[:1].upper() + line[1:] + ("" if line.endswith(".") else ".")
 
 
-def bot_status(ctx, bot: str) -> str:
+def bot_status(ctx, bot: str, aka: bool = False) -> str:
+    """aka: say "Gambi (AKA Swing)" when you asked about him by name."""
     name = BOTS.get(bot, bot.capitalize())
     n = _numbers(ctx, bot)
     d = (n.get("days") or {}).get(ctx.today, {})
     sentence = plain(bot, _line(ctx, bot), n)
-    parts = [f"**{name}**{sentence[len(name):]}" if sentence.startswith(name + " ") else f"**{name}**: {sentence}"]
+    label = f"**{name}**" + (" (AKA Swing)" if aka and bot == "swing" else "")
+    parts = [f"{label}{sentence[len(name):]}" if sentence.startswith(name + " ") else f"{label}: {sentence}"]
     if bot in TRADING:
         if d.get("closed"):
             parts.append(f"Today: {d['closed']} closed trade{'' if d['closed'] == 1 else 's'}, {usd(d.get('day_pnl', 0))}.")
@@ -632,7 +635,7 @@ def bumi_next_text(ctx) -> str:
 HELP = ("Here's what I can answer straight away:\n"
         "• **How are we doing today?** or **what's the rundown?** A summary of the day so far\n"
         "• **How's this week going?** The week so far\n"
-        "• **Status**, or **how's Swing / what is Bumi doing?**\n"
+        "• **Status**, or **how's Gambi / what is Bumi doing?** (Gambi is Swing, AKA Swing v1.1: either name works)\n"
         "• **P&L** today, this week, or all-time\n"
         "• **Recent trades**, or **journal** for the spreadsheets\n"
         "• **Weekly check** and go-live progress\n"
@@ -641,7 +644,7 @@ HELP = ("Here's what I can answer straight away:\n"
         "• **What's the VIX?**, **what's QQQ at?**, **how's the S&P doing?**\n"
         "• **Is the market open tomorrow?**, **when's the next early close?**, **next market holiday?**\n"
         "• **When does Bumi post its next plan?** and **how did last week go?**\n"
-        "• Commands: **pause / resume / flatten** **Swing**, **Bumi** or **all** (I'll ask you to confirm a flatten)\n"
+        "• Commands: **pause / resume / flatten** **Gambi** (or Swing), **Bumi** or **all** (I'll ask you to confirm a flatten)\n"
         "• Voice: talk to me while you're in a voice channel and I'll read my answers aloud. **Join voice**, **leave voice**, **stop talking**, "
         "**list voices**, **use the Thomas voice**, **speak faster**\n"
         "Anything else will go to Claude once that's switched on.")
@@ -660,17 +663,17 @@ def command_reply(verb: str, target: str) -> Reply:
                          confirm=("flatten_all",))
         if target == "bumi":
             return Reply("Please confirm: **flatten Bumi** sells everything in Bumi's account at market and pauses Bumi. "
-                         "Swing is unaffected.", confirm=("bot_command", "flatten:bumi", "bumi"))
+                         "Gambi is unaffected.", confirm=("bot_command", "flatten:bumi", "bumi"))
         if target == "swing":
-            return Reply("Please confirm: **flatten Swing** closes Swing's QQQ position at market, cancels its orders and pauses "
-                         "Swing. Bumi is unaffected.", confirm=("bot_command", "flatten:swing", "swing"))
-        return Reply("I can flatten **Swing**, **Bumi**, or **all**.")
+            return Reply("Please confirm: **flatten Gambi** (AKA Swing) closes Gambi's QQQ position at market, cancels its "
+                         "orders and pauses Gambi. Bumi is unaffected.", confirm=("bot_command", "flatten:swing", "swing"))
+        return Reply("I can flatten **Gambi** (Swing), **Bumi**, or **all**.")
     on = verb == "pause"
     if allbots:
         return Reply("", action=("global_pause", "on" if on else "off"))
     if target in TRADING:
         return Reply("", action=("bot_command", f"{'pause' if on else 'resume'}:{target}", target))
-    return Reply(f"I can {verb} **Swing**, **Bumi**, or **all**.")
+    return Reply(f"I can {verb} **Gambi** (Swing), **Bumi**, or **all**.")
 
 
 def answer(a: Asked, ctx) -> Reply:
@@ -695,7 +698,7 @@ def answer(a: Asked, ctx) -> Reply:
         elif i == "orbi" or (i == "bot" and a.bot == "orb"):
             parts.append(ORBI_TEXT)
         elif i == "bot" and a.bot:
-            text = bot_status(ctx, a.bot)
+            text = bot_status(ctx, a.bot, aka=True)
             if a.rundown and a.bot in TRADING and "trades" not in a.intents:
                 from app import journal as J
                 recs = ctx.records(a.bot)

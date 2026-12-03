@@ -37,7 +37,7 @@ class Journal(unittest.TestCase):
         self.assertEqual((t["symbol"], t["side"], t["held"], t["model_day_pnl_usd"]), ("QQQ", "short", "30m", "3.0"))
         self.assertEqual(files["bumi-trades.csv"][0]["held"], "8 days")
         self.assertEqual(files["bumi-fills.csv"][0]["slippage_bp"], "-4.63")
-        self.assertLess(text.index("**Swing**"), text.index("**Bumi**"))
+        self.assertLess(text.index("**Gambi**"), text.index("**Bumi**"))
         self.assertIn("1 closed trade · 1 won · **+$11.07**", text)
         self.assertIn("Model +$3.00 · fills 0.7 bp worse than the model", text)
         self.assertIn("**+$80.00**", text)
@@ -66,7 +66,7 @@ class Journal(unittest.TestCase):
 
     def test_unknown_bot_and_date_filter(self):
         data, text = journal.build(PAIRS, bot="zed")
-        self.assertEqual(data, b""); self.assertIn("No bot called **zed**", text); self.assertIn("Swing, Bumi", text)
+        self.assertEqual(data, b""); self.assertIn("No bot called **zed**", text); self.assertIn("Gambi, Bumi", text)
         data, text = journal.build(PAIRS, start="2026-12-01")
         self.assertIn("from Dec 1", text)
         self.assertEqual(unzip(data)["swing-trades.csv"], [])

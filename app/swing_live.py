@@ -883,26 +883,26 @@ class Routine:
         if command == "pause:swing":
             self.state.doc["paused"] = True
             self.state.save()
-            return ("⏸️ **Swing paused** by Uri: no new entries. An open trade keeps its stop and exits as normal. "
+            return ("⏸️ **Gambi paused** by Uri: no new entries. An open trade keeps its stop and exits as normal. "
                     "Bumi is unaffected."), "paused"
         if command == "resume:swing":
             self.state.doc["paused"] = False
             self.state.save()
             rec = self.state.day(today)
             later = rec is not None and rec.get("halted")
-            return ("▶️ **Swing resumed** by Uri" + (f". It's stopped for the rest of today ({rec.get('halt_why')}), "
+            return ("▶️ **Gambi resumed** by Uri" + (f". It's stopped for the rest of today ({rec.get('halt_why')}), "
                                                     "so it trades again next session." if later else ".")), \
                    "resumed" + (", trading again next session" if later else "")
         if command == "flatten:swing":
             self.state.doc["paused"] = True
             result = self.flatten(today)
-            return (f"🛑 **Swing flattened** by Uri: {result}. Swing is paused until you resume it. Bumi is unaffected.",
+            return (f"🛑 **Gambi flattened** by Uri: {result}. Gambi is paused until you resume it. Bumi is unaffected.",
                     f"flattened: {result}")
         return None, f"unknown command {command!r}, ignored"
 
     def status_text(self, today: str) -> str:
         if self.state.doc.get("paused"):
-            return f"{self.mode} mode · ⏸️ paused (resume Swing to trade again)"
+            return f"{self.mode} mode · ⏸️ paused (resume Gambi to trade again)"
         rec = self.state.day(today)
         if not rec:
             return f"{self.mode} mode · waiting for the session"

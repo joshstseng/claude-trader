@@ -112,7 +112,7 @@ class Answers(unittest.TestCase):
         self.assertIn("Here's where things stand.\nThe market is open.", r.text)
         self.assertTrue(any(r.text.startswith(g) for g in ask.GREET["morning"] + ask.GREET["plain"]))
         self.assertIn("The bots have closed 2 trades today, +$140.00 in all.", r.text)
-        self.assertIn("**Swing** is long QQQ. Today: 2 closed trades, +$140.00. 1 position open.", r.text)
+        self.assertIn("**Gambi** is long QQQ. Today: 2 closed trades, +$140.00. 1 position open.", r.text)
         self.assertIn("Nothing needs your attention.", r.text)
 
     def test_greetings_alone(self):
@@ -157,14 +157,14 @@ class Answers(unittest.TestCase):
         self.assertIn("No warnings or errors in the last 24 hours.", ask.answer(ask.parse("any errors?"), Ctx()).text)
         e = {"at": "2026-11-30T14:00:00+00:00", "level": "ERROR", "where": "app.swing_live", "msg": "order failed (APIError: boom)"}
         r = ask.answer(ask.parse("anything wrong?"), Ctx(errors={"swing": [e]}))
-        self.assertIn("**Swing**: 1 error, 0 warnings in the last 24 hours.", r.text)
+        self.assertIn("**Gambi**: 1 error, 0 warnings in the last 24 hours.", r.text)
         self.assertIn("order failed (APIError: boom)", r.text)
 
     def test_bot_rundown_adds_its_trades(self):
         rec = {"day": "2026-11-30", "symbol": "QQQ", "model_pnl": 3.0, "fills": [],
                "trades": [{"side": 1, "qty": 52, "entry": 610.0, "exit": 611.0, "pnl": 52.0, "time_in": "10:30:00", "time_out": "11:00:00", "why": "back inside the band"}]}
         r = ask.answer(ask.parse("give me a rundown of swing"), Ctx(records={"swing": [rec]}))
-        self.assertIn("**Swing** is long QQQ.", r.text)
+        self.assertIn("**Gambi** (AKA Swing) is long QQQ.", r.text)
         self.assertIn("Recent trades:", r.text); self.assertIn("**+$52.00**", r.text)
         self.assertNotIn("Recent trades", ask.answer(ask.parse("how's swing"), Ctx(records={"swing": [rec]})).text)
         self.assertIn("Please confirm: **flatten all**",
@@ -177,7 +177,7 @@ class Answers(unittest.TestCase):
         r = ask.answer(ask.parse("hey, how's this week going so far?"), ctx)
         self.assertIn("Here's where things stand.\nThis week so far (Mon Nov 30 to today", r.text)
         self.assertIn("2 closed trades, **+$40.00** on paper.", r.text)
-        self.assertIn("• **Swing**: 2 closed trades, 1 won, **+$40.00** (model +$25.00).", r.text)
+        self.assertIn("• **Gambi**: 2 closed trades, 1 won, **+$40.00** (model +$25.00).", r.text)
         self.assertIn("• **Bumi**: no trades. Plans made on 1 day, all with no orders so far; latest VIX 22.4, market not calm.", r.text)
 
     def test_greeting_with_a_command(self):
@@ -205,7 +205,7 @@ class Answers(unittest.TestCase):
         rec = {"day": "2026-11-25", "symbol": "QQQ", "model_pnl": 3.0, "fills": [],
                "trades": [{"side": -1, "qty": 52, "entry": 610.5, "exit": 610.3, "pnl": 11.07, "time_in": "10:30:00", "time_out": "11:00:00", "why": "back inside the band"}]}
         r = ask.answer(ask.parse("send me the journal"), Ctx(records={"swing": [rec]}))
-        self.assertTrue(r.journal); self.assertIn("**Swing**", r.text)
+        self.assertTrue(r.journal); self.assertIn("**Gambi**", r.text)
         self.assertIn("Weekly check", ask.answer(ask.parse("weekly"), Ctx()).text)
         self.assertIn("Every bot is on the latest deploy. Latest is `abc1234`.", ask.answer(ask.parse("versions"), Ctx()).text)
 
@@ -222,7 +222,7 @@ class Context(unittest.TestCase):
                     return Session(day, dtime(9, 30), dtime(16, 0)) if day.weekday() < 5 else None
             ctx = head.AskContext(log, Cal(), datetime.now(timezone.utc))
             r = ask.answer(ask.parse("hey, how are we doing today"), ctx)
-            self.assertIn("**Swing** is flat and watching for a breakout.", r.text)
+            self.assertIn("**Gambi** is flat and watching for a breakout.", r.text)
             log.close()
 
 
@@ -311,6 +311,24 @@ class RetiredOrbi(unittest.TestCase):
         self.assertNotIn("Orbi", ask.answer(ask.parse("status"), Ctx()).text)
 
 
+class Gambi(unittest.TestCase):
+    """Swing's Discord name is Gambi (2026-12-03): Uri says Gambi and understands both names."""
+    def test_both_names_mean_the_same_bot(self):
+        for q in ("pause gambi", "pause swing"):
+            self.assertEqual(ask.parse(q).command, ("pause", "swing"), q)
+        self.assertEqual(ask.parse("gambi needs to be flattened").command, ("flatten", "swing"))
+        for q in ("how's gambi doing", "gambi status", "what is swing doing"):
+            a = ask.parse(q)
+            self.assertEqual((a.bot, "bot" in a.intents), ("swing", True), q)
+        self.assertEqual(ask.parse("how are gambi and swing doing").bot, "swing")
+
+    def test_uri_says_gambi(self):
+        r = ask.answer(ask.parse("flatten gambi"), Ctx())
+        self.assertIn("**flatten Gambi** (AKA Swing)", r.text)
+        self.assertEqual(r.confirm, ("bot_command", "flatten:swing", "swing"))
+        self.assertIn("Gambi is Swing", ask.HELP)
+
+
 class Prices(unittest.TestCase):
     def test_parse_finds_symbols_only_when_a_price_is_asked(self):
         for q, want in (("what's QQQ at?", ["QQQ"]), ("how's the S&P doing", ["^GSPC"]), ("QQQ?", ["QQQ"]),
@@ -397,7 +415,7 @@ class BumiNextAndLastWeek(unittest.TestCase):
         text = ask.answer(a, ctx).text
         self.assertIn("Last week (Mon Nov 23 to Fri Nov 27", text)
         self.assertIn("1 closed trade, **+$11.07** on paper.", text)
-        self.assertIn("• **Swing**: 1 closed trade, 1 won, **+$11.07** (model +$9.00).", text)
+        self.assertIn("• **Gambi**: 1 closed trade, 1 won, **+$11.07** (model +$9.00).", text)
         self.assertNotIn("40.00", text)                                           # this week's trades stay out
 
 

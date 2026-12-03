@@ -134,7 +134,7 @@ class FleetDataTest(unittest.TestCase):
         self.assertEqual(head.fleet_bots(self.log, datetime.now(timezone.utc), day), ["bumi", "swing"])
         text = head.summary_text([head.bot_numbers(self.log, b, day) for b in ("swing", "bumi")], day, False)
         self.assertIn("🧭 **Fleet · Thu Nov 19**", text)
-        self.assertIn("\n\n**SWING bot** · **+$40.00** · 1 closed (1 won)\n-# 2 orders · all-time +$30.00\n\n", text)
+        self.assertIn("\n\n**Gambi** · **+$40.00** · 1 closed (1 won)\n-# 2 orders · all-time +$30.00\n\n", text)
         self.assertIn("**BUMI bot** · **−$20.00** · 1 closed (0 won) · 2 held overnight", text)
         self.assertIn("**Fleet today +$20.00**", text)
         one = head.summary_text([head.bot_numbers(self.log, "swing", day)], day, True)
@@ -148,7 +148,7 @@ class FleetDataTest(unittest.TestCase):
         self.log.set_fleet("global_pause", "on")
         text = head.status_text(self.log, datetime.now(timezone.utc), SESSION)
         self.assertIn("global pause on", text)
-        self.assertIn("**SWING bot** 🟢 running", text)
+        self.assertIn("**Gambi** 🟢 running", text)
         self.assertIn("today: 1 orders", text)
         self.assertIn("Money at risk across bots: $30.00", text)
 

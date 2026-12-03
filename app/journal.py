@@ -91,7 +91,8 @@ def to_csv(rows: list[dict], cols: list[str]) -> bytes:
 
 
 RECENT = 5
-BLURB = {"swing": "QQQ · intraday breakout · paper", "bumi": "index dips + calm-market QQQ · paper"}
+NAMES = {"swing": "Gambi"}       # Swing's Discord name; the strategy and the CSV files keep "swing"
+BLURB = {"swing": "AKA Swing v1.1 · QQQ · intraday breakout · paper", "bumi": "index dips + calm-market QQQ · paper"}
 
 
 def _usd(x: float) -> str:
@@ -100,7 +101,7 @@ def _usd(x: float) -> str:
 
 def bot_section(who: str, recs: list[dict]) -> str:
     """A short, readable block for one bot."""
-    name = who.capitalize()
+    name = NAMES.get(who, who.capitalize())
     head = f"**{name}**" + (f"\n-# {BLURB[who]}" if who in BLURB else "")
     if not recs:
         return head + "\nNo daily records yet. They start after this bot's next market day."
@@ -149,7 +150,7 @@ def build(pairs: list[tuple[str, str]], bot: str | None = None, start: str | Non
     by = {w: [r for who, r in recs if who == w] for w in show}
     span = f" · from {date.fromisoformat(start):%b %-d}" if start else ""
     if bot and bot not in have and bot not in bots:
-        known = ", ".join(w.capitalize() for w in dict.fromkeys([*bots, *have]))
+        known = ", ".join(NAMES.get(w, w.capitalize()) for w in dict.fromkeys([*bots, *have]))
         return b"", f"📒 **Trade journal**{span}\nNo bot called **{bot}** has records. Try: {known}."
     buf = io.BytesIO()
     with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as z:
