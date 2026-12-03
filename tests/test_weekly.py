@@ -48,10 +48,19 @@ class Text(unittest.TestCase):
         self.assertIn("⚠️ needs a look", bh)
         self.assertTrue(any("official open" in f for f in bflags) and any("1 of 2" in f for f in bflags))
 
-    def test_bumi_counts_rebalances_toward_the_gate(self):
-        allr = [bu("2026-12-01", fills=(1.0,)), bu("2026-12-08", fills=(2.0,)), bu("2026-12-09")]
-        h, _, _ = weekly.bumi_section(allr[1:], allr, 2)
-        self.assertIn("Go-live: 2 of 3 rebalances · fills 1.5 bp worse than the open", h)
+    def test_bumi_counts_trades_toward_the_gate(self):
+        # gate (2026-12-01): 2 real paper trades, or paper through Dec 31, so live in January at the earliest
+        one = [bu("2026-12-01", fills=(1.0,)), bu("2026-12-09")]
+        h, _, _ = weekly.bumi_section(one[1:], one, 2)
+        self.assertIn("Go-live: 1 of 2 trades, or paper through Dec 31 · fills 1.0 bp worse than the open", h)
+        two = [bu("2026-12-01", fills=(1.0,)), bu("2026-12-08", fills=(2.0,)), bu("2026-12-09")]
+        h, _, _ = weekly.bumi_section(two[1:], two, 2)
+        self.assertIn("Go-live: 2 of 2 trades, or paper through Dec 31 · ✅ gate met, live in January at the earliest", h)
+        quiet = [bu("2026-12-30"), bu("2026-12-31")]
+        h, _, _ = weekly.bumi_section(quiet, quiet, 2)
+        self.assertIn("Go-live: 0 of 2 trades, or paper through Dec 31 · ✅ gate met, live in January at the earliest", h)
+        h, _, _ = weekly.bumi_section([bu("2027-01-04")], quiet + [bu("2027-01-04")], 1)
+        self.assertTrue(h.split("\n")[2].endswith("✅ gate met"))
 
 
 class Cal:

@@ -1,9 +1,10 @@
 """Uri's weekly "still matching the backtest?" check (paper phase, item 2). Pure functions over the daily records that
 Swing (daily:swing:<day>) and Bumi (daily:bumi:<day>) publish; app/head.py posts the result on the week's last session.
 
-Go-live gates (agreed 2026-11-25):
-    Swing   6+ weeks of paper, 30+ trades, fills within about 1 bp of the model, always flat after the close
-    Bumi    3+ real rebalances (2-3 months), opening fills within about 10 bp (0.1%) of the official open
+Go-live gates:
+    Swing   6+ weeks of paper, 30+ trades, fills within about 1 bp of the model, always flat after the close (2026-11-25)
+    Bumi    2 real paper trades, or paper through Dec 31 2026, whichever comes first, so live in January 2027 at the
+            earliest; opening fills within about 10 bp (0.1%) of the official open (2026-12-01)
 """
 from __future__ import annotations
 
@@ -11,7 +12,7 @@ import json
 from datetime import date
 
 SWING_WEEKS, SWING_TRADES, SWING_SLIP_BP = 6, 30, 1.0
-BUMI_REBALANCES, BUMI_SLIP_BP = 3, 10.0
+BUMI_TRADES, BUMI_PAPER_UNTIL, BUMI_SLIP_BP = 2, date(2026, 12, 31), 10.0
 
 
 def records(pairs: list[tuple[str, str]]) -> list[dict]:
@@ -88,6 +89,12 @@ def bumi_section(week: list[dict], everything: list[dict], sessions: int) -> tup
     if len(week) < sessions:
         flags.append(f"plans saved on {len(week)} of {sessions} market days")
     rebal = sum(1 for r in everything if r.get("fills"))
+    trades = sum(len(r.get("fills") or []) for r in everything)        # T-bill fills are kept apart, in cash_fills
+    latest = date.fromisoformat(everything[-1]["day"]) if everything else None
+    met = trades >= BUMI_TRADES or (latest is not None and latest >= BUMI_PAPER_UNTIL)
+    gate = (f"  Go-live: {min(trades, BUMI_TRADES)} of {BUMI_TRADES} trades, or paper through {BUMI_PAPER_UNTIL:%b %-d}"
+            + (" · ✅ gate met" + (", live in January at the earliest" if latest is not None and latest.year < 2027 else "")
+               if met else ""))
     all_slip = _avg(_slips(everything))
     last = week[-1] if week else None
     if fills:
@@ -99,7 +106,7 @@ def bumi_section(week: list[dict], everything: list[dict], sessions: int) -> tup
         what += f" · idle cash in T-bills (BIL), {bills} T-bill fill{'' if bills == 1 else 's'}"
     head = [f"**Bumi** · {'⚠️ needs a look' if flags else ('✅ on track' if rebal else '⏳ waiting for its rules')}",
             f"  {what} · plans made {len(week)} of {sessions} days",
-            f"  Go-live: {rebal} of {BUMI_REBALANCES} rebalances" + (f" · fills {_bp(all_slip, 'the open')} (gate: within {BUMI_SLIP_BP:.0f} bp worse)" if all_slip is not None else "")]
+            gate + (f" · fills {_bp(all_slip, 'the open')} (gate: within {BUMI_SLIP_BP:.0f} bp worse)" if all_slip is not None else "")]
     rows = [f"{r['day']}: plan {r['plan_orders']} order{'' if r['plan_orders'] == 1 else 's'} for the next open · VIX {r['vix']:.1f}"
             + "".join(f" · {f['side']} {f['qty']} {f['sym']} at ${f['price']:,.2f}"
                       + (f" ({f['slip_bp']:+.1f} bp vs open ${f['open']:,.2f})" if f.get("slip_bp") is not None else "") for f in r.get("fills", []))
