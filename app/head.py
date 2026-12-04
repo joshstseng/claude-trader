@@ -393,7 +393,7 @@ CANCEL_WORDS = re.compile(r"^\s*(no|n|nope|cancel|stop|never\s*mind|abort)\W*\s*
 CONFIRM_S = 120
 
 
-# One-off: the owner asked Uri to nudge him about his Apex payouts on Fri Dec 4, 2026 (from 4 PM ET, every 30 minutes,
+# One-off (in #uri): the owner asked Uri to nudge him about his Apex payouts on Fri Dec 4, 2026 (from 4 PM ET, every 30 minutes,
 # until he presses the button). Remove after the date.
 PAYOUT_DAY = date(2026, 12, 4)
 PAYOUT_FROM, PAYOUT_UNTIL, PAYOUT_EVERY = dtime(16, 0), dtime(23, 30), timedelta(minutes=30)
@@ -826,7 +826,7 @@ def make_head_bot(cfg: HeadSettings, trade_log: tradelog.TradeLog, calendar):
             if st.get("done") or st.get("slot", -1) >= slot:
                 return False
             await self.ready.wait()
-            ch = self.get_channel(cfg.channel_system)
+            ch = self.get_channel(cfg.channel_uri or cfg.channel_system)
             if ch is None:
                 return False
             if st.get("msg"):
