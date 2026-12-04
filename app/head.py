@@ -396,7 +396,7 @@ CONFIRM_S = 120
 # One-off (in #uri): the owner asked Uri to nudge him about his Apex payouts on Fri Dec 4, 2026 (from 4 PM ET, every 30 minutes,
 # until he presses the button). Remove after the date.
 PAYOUT_DAY = date(2026, 12, 4)
-PAYOUT_FROM, PAYOUT_UNTIL, PAYOUT_EVERY = dtime(16, 0), dtime(23, 30), timedelta(minutes=30)
+PAYOUT_FROM, PAYOUT_UNTIL, PAYOUT_EVERY = dtime(18, 0), dtime(23, 30), timedelta(minutes=30)   # 3 PM PT
 PAYOUT_KEY = f"payout_reminder:{PAYOUT_DAY.isoformat()}"
 PAYOUT_LINES = [
     "A gentle reminder, sir: today is a good day to take your Apex payouts. Whenever you have a moment.",
@@ -411,7 +411,7 @@ PAYOUT_LINES = [
 
 
 def payout_slot(now: datetime) -> int | None:
-    """Which 30-minute reminder is due right now (0 at 4:00 PM ET), or None outside the reminder window."""
+    """Which 30-minute reminder is due right now (0 at 6:00 PM ET = 3 PM PT), or None outside the reminder window."""
     t = now.astimezone(NY)
     if t.date() != PAYOUT_DAY or not PAYOUT_FROM <= t.time() <= PAYOUT_UNTIL:
         return None
@@ -823,6 +823,8 @@ def make_head_bot(cfg: HeadSettings, trade_log: tradelog.TradeLog, calendar):
             if slot is None:
                 return False
             st = json.loads(await asyncio.to_thread(self.log.fleet, PAYOUT_KEY) or "{}")
+            if st.get("from") != PAYOUT_FROM.isoformat():
+                st["slot"] = -1                   # the start time moved: count again, still replacing any earlier reminder
             if st.get("done") or st.get("slot", -1) >= slot:
                 return False
             await self.ready.wait()
@@ -838,7 +840,7 @@ def make_head_bot(cfg: HeadSettings, trade_log: tradelog.TradeLog, calendar):
             view.add_item(discord.ui.Button(label="I've taken my payouts", emoji="✅",
                                             style=discord.ButtonStyle.success, custom_id="uri:payout:done"))
             m = await ch.send(f"<@{cfg.owner_id}> " + payout_text(slot), view=view)
-            await asyncio.to_thread(self.log.set_fleet, PAYOUT_KEY, json.dumps({"slot": slot, "msg": m.id}))
+            await asyncio.to_thread(self.log.set_fleet, PAYOUT_KEY, json.dumps({"slot": slot, "msg": m.id, "from": PAYOUT_FROM.isoformat()}))
             return True
 
         async def payout_done(self, interaction: discord.Interaction) -> None:

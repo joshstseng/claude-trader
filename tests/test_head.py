@@ -460,14 +460,14 @@ class PayoutReminderTest(unittest.TestCase):
     def at(self, h, m, d=4):
         return datetime(2026, 12, d, h, m, tzinfo=head.NY)
 
-    def test_slots_every_30_minutes_from_4pm_on_dec_4_only(self):
-        self.assertIsNone(head.payout_slot(self.at(15, 59)))
-        self.assertEqual(head.payout_slot(self.at(16, 0)), 0)
-        self.assertEqual(head.payout_slot(self.at(16, 29)), 0)
-        self.assertEqual(head.payout_slot(self.at(16, 30)), 1)
-        self.assertEqual(head.payout_slot(self.at(23, 30)), 15)
+    def test_slots_every_30_minutes_from_3pm_pt_on_dec_4_only(self):
+        self.assertIsNone(head.payout_slot(self.at(17, 59)))
+        self.assertEqual(head.payout_slot(self.at(18, 0)), 0)
+        self.assertEqual(head.payout_slot(self.at(18, 29)), 0)
+        self.assertEqual(head.payout_slot(self.at(18, 30)), 1)
+        self.assertEqual(head.payout_slot(self.at(23, 30)), 11)
         self.assertIsNone(head.payout_slot(self.at(23, 31)))
-        self.assertIsNone(head.payout_slot(self.at(16, 0, d=5)))
+        self.assertIsNone(head.payout_slot(self.at(18, 0, d=5)))
 
     def test_text_is_a_gentle_payout_nudge(self):
         for n in range(16):
