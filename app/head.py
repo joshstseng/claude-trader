@@ -393,6 +393,36 @@ CANCEL_WORDS = re.compile(r"^\s*(no|n|nope|cancel|stop|never\s*mind|abort)\W*\s*
 CONFIRM_S = 120
 
 
+# One-off: the owner asked Uri to nudge him about his Apex payouts on Fri Dec 4, 2026 (from 4 PM ET, every 30 minutes,
+# until he presses the button). Remove after the date.
+PAYOUT_DAY = date(2026, 12, 4)
+PAYOUT_FROM, PAYOUT_UNTIL, PAYOUT_EVERY = dtime(16, 0), dtime(23, 30), timedelta(minutes=30)
+PAYOUT_KEY = f"payout_reminder:{PAYOUT_DAY.isoformat()}"
+PAYOUT_LINES = [
+    "A gentle reminder, sir: today is a good day to take your Apex payouts. Whenever you have a moment.",
+    "Just a quick nudge, sir. Your Apex payouts are waiting whenever you're ready to collect them.",
+    "Pardon the interruption, sir. A friendly reminder to request your Apex payouts before the weekend.",
+    "Following up, sir: the Apex payouts are still on the list. Collecting what you've earned is always good practice.",
+    "A courteous reminder, sir. Your Apex payouts are ready to be taken whenever it suits you.",
+    "Checking in once more, sir. Once the Apex payouts are requested, the weekend is all yours.",
+    "Still here, sir, and still gently reminding you about the Apex payouts. Press the button once they're done.",
+    "One more nudge, sir. Your Apex payouts deserve a home in your account.",
+]
+
+
+def payout_slot(now: datetime) -> int | None:
+    """Which 30-minute reminder is due right now (0 at 4:00 PM ET), or None outside the reminder window."""
+    t = now.astimezone(NY)
+    if t.date() != PAYOUT_DAY or not PAYOUT_FROM <= t.time() <= PAYOUT_UNTIL:
+        return None
+    start = datetime.combine(PAYOUT_DAY, PAYOUT_FROM, NY)
+    return int((t - start) / PAYOUT_EVERY)
+
+
+def payout_text(n: int) -> str:
+    return f"💸 **Payout reminder**\n{PAYOUT_LINES[n % len(PAYOUT_LINES)]}\n-# I'll check back every 30 minutes until you press the button."
+
+
 WEEKLY_AT = dtime(17, 0)        # the weekly check: after Swing's 4:05 PM record and Bumi's after-close plan
 
 
@@ -703,6 +733,8 @@ def make_head_bot(cfg: HeadSettings, trade_log: tradelog.TradeLog, calendar):
 
         async def on_interaction(self, interaction: discord.Interaction) -> None:
             cid = (interaction.data or {}).get("custom_id", "") if interaction.type == discord.InteractionType.component else ""
+            if cid == "uri:payout:done":
+                return await self.payout_done(interaction)
             if not cid.startswith(("uri:confirm:", "uri:cancel:")):
                 return
             if interaction.user.id != cfg.owner_id:
@@ -776,9 +808,46 @@ def make_head_bot(cfg: HeadSettings, trade_log: tradelog.TradeLog, calendar):
             except Exception:  # noqa: BLE001
                 log.warning("version check failed", exc_info=True)
             try:
+                await self.payout_if_due(now)
+            except Exception:  # noqa: BLE001
+                log.warning("payout reminder failed", exc_info=True)
+            try:
                 await self.weekly_if_due(now)
             except Exception:  # noqa: BLE001 - the weekly check never gets in the way of the watchdog
                 log.warning("weekly check failed", exc_info=True)
+
+        async def payout_if_due(self, now: datetime) -> bool:
+            """Post the payout reminder at 4 PM ET, then replace it with a fresh one (so it pings again) every
+            30 minutes until the owner presses the green button. Remembered in the database across restarts."""
+            slot = payout_slot(now)
+            if slot is None:
+                return False
+            st = json.loads(await asyncio.to_thread(self.log.fleet, PAYOUT_KEY) or "{}")
+            if st.get("done") or st.get("slot", -1) >= slot:
+                return False
+            await self.ready.wait()
+            ch = self.get_channel(cfg.channel_system)
+            if ch is None:
+                return False
+            if st.get("msg"):
+                try:
+                    await (await ch.fetch_message(st["msg"])).delete()
+                except Exception:  # noqa: BLE001 - already gone is fine
+                    pass
+            view = discord.ui.View(timeout=None)
+            view.add_item(discord.ui.Button(label="I've taken my payouts", emoji="✅",
+                                            style=discord.ButtonStyle.success, custom_id="uri:payout:done"))
+            m = await ch.send(f"<@{cfg.owner_id}> " + payout_text(slot), view=view)
+            await asyncio.to_thread(self.log.set_fleet, PAYOUT_KEY, json.dumps({"slot": slot, "msg": m.id}))
+            return True
+
+        async def payout_done(self, interaction: discord.Interaction) -> None:
+            if interaction.user.id != cfg.owner_id:
+                await interaction.response.send_message("Only the owner can do that.", ephemeral=True)
+                return
+            await asyncio.to_thread(self.log.set_fleet, PAYOUT_KEY, json.dumps({"done": True}))
+            await interaction.response.edit_message(
+                content="✅ **Payouts taken.** Very good, sir. Well earned. Enjoy the weekend.", view=None)
 
         async def versions_if_due(self, now: datetime, beats) -> None:
             """Ping once when a live bot is still on older code 10 minutes after a newer commit started running,
