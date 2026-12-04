@@ -193,6 +193,9 @@ def parse(text: str) -> Asked:
                 a.intents.remove(i)
     if "calendar" in a.intents and "today" in a.intents:
         a.intents.remove("today")                   # "is the market open today" is the calendar
+    if re.fullmatch(r"\W*(test(ing)?|tst)(\W+(test(ing)?|\d+))*\W*", t):
+        a.intents, a.tickers, a.command = ["test"], [], None   # just "test": a witty proof of life
+        return a
     names = list(dict.fromkeys(ALIAS.get(n, n) for n in ("swing", "gambi", "bumi", "orbi") if re.search(rf"\b{n}\b", t)))
     a.bot = {"orbi": "orb"}.get(names[0], names[0]) if names else None
     if names == ["orbi"] and not a.command:
@@ -237,8 +240,52 @@ GREET = {   # a mix: some say "sir", some don't, so it doesn't feel scripted
     "late": ["Burning the midnight oil, sir?", "Up late, I see. I'm here.", "Still awake? I'm at your service."],
 }
 THANKS_REPLIES = ["You're very welcome, sir.", "My pleasure.", "Anytime.", "Happy to help, sir.", "Of course."]
+TEST_REPLIES = [  # just "test": Uri proves he's alive, with a little wit
+    "Test received. I'm here, I'm awake, and I haven't sold anything I shouldn't have.",
+    "Loud and clear, sir. All systems nominal, sarcasm module included.",
+    "Testing, testing... yes, this thing is on.",
+    "Test passed. Unlike most of Wall Street, I actually show up every day.",
+    "Present and accounted for. Gambi is behaving, Bumi is patient, and I'm charming as ever.",
+    "Copy that. If this were a real emergency, I'd have used capital letters.",
+    "Still alive, sir. Reports of my demise have been greatly exaggerated.",
+    "Test acknowledged. Latency: excellent. Wit: adequate. Humility: in development.",
+    "Yes, I'm listening. I'm always listening. That sounded less creepy in my head.",
+    "Signal received. No need to check my pulse, I don't have one.",
+    "Reporting for duty. Coffee not required, but appreciated in spirit.",
+    "I'm here. Did you think I'd run off with the paper money?",
+    "Test successful. I'd give myself an A, but grading on a curve feels like cheating.",
+    "Beep boop. Sorry, I've always wanted to say that. Everything's fine.",
+    "Hello, sir. Fully operational, mildly caffeinated, entirely paper-traded.",
+    "Received. Unlike QQQ at the open, I won't gap on you.",
+    "Online and ready. The bots are working harder than most interns.",
+    "You rang? I'm at my desk, as always. I don't technically have a desk.",
+    "Test confirmed. My uptime is better than my jokes, I promise.",
+    "Working perfectly. If anything breaks, I'll blame the market.",
+    "Check, check, one-two. The fleet is in tune.",
+    "Yes, sir, still here. I'd say I never sleep, but that's mostly a Railway thing.",
+    "All green on my end. Well, the lights are. The P&L is its own story.",
+    "Message received. Shall I also confirm the sky is up and the market is volatile?",
+    "Alive and well. Bumi says hi. Bumi doesn't actually talk, but the sentiment stands.",
+    "Test complete. No bots were harmed in the making of this reply.",
+    "Affirmative. I'm running smoother than a limit order at the midpoint.",
+    "Here and attentive. Ask me anything, preferably about money we made.",
+    "I passed the test? Finally, something with less drawdown than Gambi's worst day.",
+    "Roger that. Standing by, buying nothing, judging no one. Mostly.",
+]
 FOLLOW = ["How can I help?", "What can I do for you?", "What would you like to know?", "Shall I give you the rundown?",
           "Ask me how we're doing today, or say **help**.", "What's on your mind?"]
+
+
+_last_test = [None]
+
+
+def test_reply(pick=None) -> str:
+    """A random witty line for "test", never the same one twice in a row."""
+    import random
+    pick = pick or random.choice
+    r = pick([x for x in TEST_REPLIES if x != _last_test[0]])
+    _last_test[0] = r
+    return r
 
 
 def greeting(now: datetime, text: str, pick=None) -> str:
@@ -701,6 +748,8 @@ def answer(a: Asked, ctx) -> Reply:
     for i in a.intents:
         if i == "help":
             parts.append(HELP)
+        elif i == "test":
+            parts.append(test_reply())
         elif i == "today":
             parts.append(today_summary(ctx))
         elif i == "week":

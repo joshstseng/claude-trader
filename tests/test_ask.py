@@ -434,3 +434,22 @@ class BumiTBills(unittest.TestCase):
         self.assertIn("Its idle cash sits in T-bills (BIL), earning interest.", text)
         recs = {"bumi": [{"day": "2026-11-30", "plan_orders": 0, "vix": 21.96, "calm": False}]}
         self.assertIn("idle cash sits in T-bills (BIL)", ask.answer(ask.parse("why isn't bumi trading"), Ctx(records=recs)).text)
+
+
+class TestWit(unittest.TestCase):
+    def test_test_gets_a_witty_line(self):
+        for msg in ("test", "Test!", "testing", "testing 123", "test test", "<@123> test"):
+            a = ask.parse(msg)
+            self.assertEqual(a.intents, ["test"], msg)
+            self.assertIn(ask.answer(a, Ctx()).text, ask.TEST_REPLIES)
+
+    def test_not_twice_in_a_row(self):
+        prev = None
+        for _ in range(50):
+            r = ask.test_reply()
+            self.assertNotEqual(r, prev)
+            prev = r
+
+    def test_other_messages_unaffected(self):
+        self.assertNotIn("test", ask.parse("test the bots status").intents)
+        self.assertNotIn("test", ask.parse("backtest results").intents)
