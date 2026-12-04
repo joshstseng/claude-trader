@@ -14,7 +14,17 @@ from datetime import date, datetime, timedelta
 
 BOTS = {"swing": "Gambi", "gambi": "Gambi", "bumi": "Bumi", "orbi": "Orbi", "orb": "Orbi", "uri": "Uri"}
 TRADING = ("swing", "bumi")
-ALIAS = {"gambi": "swing"}       # Gambi is Swing's Discord name (2026-12-03); the bot id and strategy stay "swing"
+ALIAS = {"gambi": "swing"}
+AKA = {"swing": "Gambi (AKA Swing)"}       # how Uri names him: "Gambi (AKA Swing) is flat..."
+
+
+def full(b: str) -> str:
+    return AKA.get(b) or BOTS.get(b, b.capitalize())
+
+
+def bold(b: str) -> str:
+    return "**Gambi** (AKA Swing)" if b == "swing" else f"**{BOTS.get(b, b.capitalize())}**"
+       # Gambi is Swing's Discord name (2026-12-03); the bot id and strategy stay "swing"
 RETIRED_TEXT = ("**Orbi** is retired. He was the first bot in the fleet (opening-range breakouts on paper), and he's "
                 "no longer running or trading. His past trades are still in the database.")
 ORBI_TEXT = ("**Orbi** is retired (since Dec 1, 2026). He's no longer running or trading.\n"
@@ -191,6 +201,10 @@ def parse(text: str) -> Asked:
         return a
     if a.bot and not a.command and BOT_TALK.search(t) and not {"bumi_why", "bumi_next"} & set(a.intents):
         a.intents.append("bot")
+    elif a.bot in TRADING and not a.command and not a.intents and re.fullmatch(r"\W*(swing|gambi|bumi)\W*", t):
+        a.intents.append("bot")                     # just "Gambi?" or "bumi"
+    if a.bot in TRADING and "bot" in a.intents and "status" in a.intents and len(names) == 1:
+        a.intents.remove("status")                  # "gambi status": just Gambi, not the fleet
     if "week" in a.intents:
         if any(i in a.intents for i in ("pnl", "weekly", "trades", "journal")):
             a.intents.remove("week")                # "P&L this week" / "weekly check" already cover it
@@ -309,13 +323,12 @@ def plain(bot: str, line: str, n: dict) -> str:
     return line[:1].upper() + line[1:] + ("" if line.endswith(".") else ".")
 
 
-def bot_status(ctx, bot: str, aka: bool = False) -> str:
-    """aka: say "Gambi (AKA Swing)" when you asked about him by name."""
+def bot_status(ctx, bot: str) -> str:
     name = BOTS.get(bot, bot.capitalize())
     n = _numbers(ctx, bot)
     d = (n.get("days") or {}).get(ctx.today, {})
     sentence = plain(bot, _line(ctx, bot), n)
-    label = f"**{name}**" + (" (AKA Swing)" if aka and bot == "swing" else "")
+    label = bold(bot)
     parts = [f"{label}{sentence[len(name):]}" if sentence.startswith(name + " ") else f"{label}: {sentence}"]
     if bot in TRADING:
         if d.get("closed"):
@@ -358,7 +371,7 @@ def week_summary(ctx, bot: str | None = None, last_week: bool = False) -> str:
         total_n, total_pnl = total_n + n, total_pnl + pnl
         recs = [r for r in ctx.records(b) if start <= r["day"] <= end]
         if n:
-            line = f"• **{BOTS[b]}**: {n} closed trade{'' if n == 1 else 's'}, {wins} won, **{usd(pnl)}**"
+            line = f"• {bold(b)}: {n} closed trade{'' if n == 1 else 's'}, {wins} won, **{usd(pnl)}**"
             if b == "swing" and recs:
                 line += f" (model {usd(sum(r.get('model_pnl') or 0 for r in recs))})"
             lines.append(line + ".")
@@ -368,7 +381,7 @@ def week_summary(ctx, bot: str | None = None, last_week: bool = False) -> str:
                          f"latest VIX {last['vix']:.1f}, market {'calm' if last.get('calm') else 'not calm'}." if not any(r.get("plan_orders") for r in recs)
                          else f"• **Bumi**: no closed trades; it had planned orders {which} (see #setups).")
         else:
-            lines.append(f"• **{BOTS[b]}**: no closed trades {which}.")
+            lines.append(f"• {bold(b)}: no closed trades {which}.")
     n_days = 5 if last_week else ctx.now.weekday() + 1
     days_in = (sum(1 for i in range(n_days) if ctx.cal.session(monday + timedelta(days=i)) is not None)
                if hasattr(ctx, "cal") else None)
@@ -396,9 +409,9 @@ def health_flags(ctx) -> list[str]:
     for b in TRADING:
         beat = _beat(ctx, b)
         if beat is not None and ctx.age(beat) > ctx.stale_s and ctx.watching:
-            out.append(f"{BOTS[b]} has gone quiet")
+            out.append(f"{full(b)} has gone quiet")
     if ctx.behind:
-        out.append(", ".join(BOTS.get(b, b) for b in ctx.behind) + " running older code")
+        out.append(", ".join(full(b) for b in ctx.behind) + " running older code")
     n = sum(1 for b in ctx.error_bots for e in ctx.errors(b) if e.get("level") in ("ERROR", "CRITICAL") and e["at"][:10] == ctx.today_utc)
     if n:
         out.append(f"{n} error{'' if n == 1 else 's'} logged today (ask me about errors)")
@@ -418,7 +431,7 @@ def pnl_text(ctx, period: str) -> str:
         else:
             v = n.get("all_time", 0.0)
         total += v
-        rows.append(f"• {BOTS[b]}: {usd(v)}")
+        rows.append(f"• {full(b)}: {usd(v)}")
     label = {"today": "today", "week": "this week", "all": "since paper trading began"}[period]
     return f"Paper P&L {label}: **{usd(total)}**\n" + "\n".join(rows)
 
@@ -431,7 +444,7 @@ def errors_text(ctx) -> str:
             continue
         any_ = True
         errs = sum(e["level"] in ("ERROR", "CRITICAL") for e in recent)
-        lines.append(f"**{BOTS.get(b, b.capitalize())}**: {errs} error{'' if errs == 1 else 's'}, {len(recent) - errs} warning"
+        lines.append(f"{bold(b)}: {errs} error{'' if errs == 1 else 's'}, {len(recent) - errs} warning"
                      f"{'' if len(recent) - errs == 1 else 's'} in the last 24 hours. Latest:")
         for e in recent[-3:][::-1]:
             lines.append(f"  `{e['at'][11:16]} UTC` {e['level'].lower()}: {e['msg'][:160]}")
@@ -446,7 +459,7 @@ def versions_text(ctx) -> str:
     vs = ctx.versions
     if not vs:
         return "No bot has reported its code version yet."
-    rows = [f"• {BOTS.get(b, b.capitalize())}: `{v.get('sha')}`" + (" ⚠️ behind" if b in ctx.behind else "") for b, v in sorted(vs.items())]
+    rows = [f"• {full(b)}: `{v.get('sha')}`" + (" ⚠️ behind" if b in ctx.behind else "") for b, v in sorted(vs.items())]
     verdict = ("Every bot is on the latest deploy." if not ctx.behind else
                "Some bots are behind: their Railway deploy probably failed. Redeploy the newest one in Railway.")
     return f"{verdict} Latest is `{ctx.latest}`.\n" + "\n".join(rows)
@@ -663,17 +676,17 @@ def command_reply(verb: str, target: str) -> Reply:
                          confirm=("flatten_all",))
         if target == "bumi":
             return Reply("Please confirm: **flatten Bumi** sells everything in Bumi's account at market and pauses Bumi. "
-                         "Gambi is unaffected.", confirm=("bot_command", "flatten:bumi", "bumi"))
+                         "Gambi (AKA Swing) is unaffected.", confirm=("bot_command", "flatten:bumi", "bumi"))
         if target == "swing":
             return Reply("Please confirm: **flatten Gambi** (AKA Swing) closes Gambi's QQQ position at market, cancels its "
-                         "orders and pauses Gambi. Bumi is unaffected.", confirm=("bot_command", "flatten:swing", "swing"))
-        return Reply("I can flatten **Gambi** (Swing), **Bumi**, or **all**.")
+                         "orders and pauses him. Bumi is unaffected.", confirm=("bot_command", "flatten:swing", "swing"))
+        return Reply("I can flatten **Gambi** (AKA Swing), **Bumi**, or **all**.")
     on = verb == "pause"
     if allbots:
         return Reply("", action=("global_pause", "on" if on else "off"))
     if target in TRADING:
         return Reply("", action=("bot_command", f"{'pause' if on else 'resume'}:{target}", target))
-    return Reply(f"I can {verb} **Gambi** (Swing), **Bumi**, or **all**.")
+    return Reply(f"I can {verb} **Gambi** (AKA Swing), **Bumi**, or **all**.")
 
 
 def answer(a: Asked, ctx) -> Reply:
@@ -698,7 +711,7 @@ def answer(a: Asked, ctx) -> Reply:
         elif i == "orbi" or (i == "bot" and a.bot == "orb"):
             parts.append(ORBI_TEXT)
         elif i == "bot" and a.bot:
-            text = bot_status(ctx, a.bot, aka=True)
+            text = bot_status(ctx, a.bot)
             if a.rundown and a.bot in TRADING and "trades" not in a.intents:
                 from app import journal as J
                 recs = ctx.records(a.bot)

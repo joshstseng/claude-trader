@@ -91,8 +91,8 @@ def to_csv(rows: list[dict], cols: list[str]) -> bytes:
 
 
 RECENT = 5
-NAMES = {"swing": "Gambi"}       # Swing's Discord name; the strategy and the CSV files keep "swing"
-BLURB = {"swing": "AKA Swing v1.1 · QQQ · intraday breakout · paper", "bumi": "index dips + calm-market QQQ · paper"}
+NAMES = {"swing": "Gambi (AKA Swing)"}       # Swing's Discord name; the strategy and the CSV files keep "swing"
+BLURB = {"swing": "Swing v1.1 · QQQ · intraday breakout · paper", "bumi": "index dips + calm-market QQQ · paper"}
 
 
 def _usd(x: float) -> str:
@@ -101,8 +101,7 @@ def _usd(x: float) -> str:
 
 def bot_section(who: str, recs: list[dict]) -> str:
     """A short, readable block for one bot."""
-    name = NAMES.get(who, who.capitalize())
-    head = f"**{name}**" + (f"\n-# {BLURB[who]}" if who in BLURB else "")
+    head = "**Gambi** (AKA Swing)" if who == "swing" else f"**{who.capitalize()}**" + (f"\n-# {BLURB[who]}" if who in BLURB else "")
     if not recs:
         return head + "\nNo daily records yet. They start after this bot's next market day."
     first = recs[0]["day"]

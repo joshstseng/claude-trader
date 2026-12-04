@@ -883,20 +883,20 @@ class Routine:
         if command == "pause:swing":
             self.state.doc["paused"] = True
             self.state.save()
-            return ("⏸️ **Gambi paused** by Uri: no new entries. An open trade keeps its stop and exits as normal. "
+            return ("⏸️ **Gambi (AKA Swing) paused** by Uri: no new entries. An open trade keeps its stop and exits as normal. "
                     "Bumi is unaffected."), "paused"
         if command == "resume:swing":
             self.state.doc["paused"] = False
             self.state.save()
             rec = self.state.day(today)
             later = rec is not None and rec.get("halted")
-            return ("▶️ **Gambi resumed** by Uri" + (f". It's stopped for the rest of today ({rec.get('halt_why')}), "
+            return ("▶️ **Gambi (AKA Swing) resumed** by Uri" + (f". It's stopped for the rest of today ({rec.get('halt_why')}), "
                                                     "so it trades again next session." if later else ".")), \
                    "resumed" + (", trading again next session" if later else "")
         if command == "flatten:swing":
             self.state.doc["paused"] = True
             result = self.flatten(today)
-            return (f"🛑 **Gambi flattened** by Uri: {result}. Gambi is paused until you resume it. Bumi is unaffected.",
+            return (f"🛑 **Gambi (AKA Swing) flattened** by Uri: {result}. He is paused until you resume it. Bumi is unaffected.",
                     f"flattened: {result}")
         return None, f"unknown command {command!r}, ignored"
 

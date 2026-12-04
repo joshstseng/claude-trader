@@ -94,7 +94,7 @@ NAMES: dict[str, str] = {}      # bot id -> its Discord name (from the heartbeat
 INSTANCE = (os.environ.get("RAILWAY_DEPLOYMENT_ID") or f"pid{os.getpid()}")[:12]
 
 
-DISPLAY = {"swing": "Gambi"}    # Swing's Discord name since 2026-12-03 ("Gambi" or "Swing" both work); the strategy is still Swing v1.1
+DISPLAY = {"swing": "Gambi (AKA Swing)"}    # Swing's Discord name since 2026-12-03 ("Gambi" or "Swing" both work); the strategy is still Swing v1.1
 
 
 def bot_name(bot_id: str) -> str:
@@ -120,7 +120,7 @@ def find_bot(beats, query: str) -> str | None:
     q = (query or "all").strip().lower()
     if q in ("all", "fleet", "*"):
         return "all"
-    q = {"gambi": "swing", "gambi bot": "swing"}.get(q, q)
+    q = {"gambi": "swing", "gambi bot": "swing", "gambi (aka swing)": "swing"}.get(q, q)
     for r in beats:
         names = {r["bot"].lower(), bot_name(r["bot"]).lower()}
         try:

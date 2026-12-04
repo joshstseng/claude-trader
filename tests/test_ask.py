@@ -112,7 +112,7 @@ class Answers(unittest.TestCase):
         self.assertIn("Here's where things stand.\nThe market is open.", r.text)
         self.assertTrue(any(r.text.startswith(g) for g in ask.GREET["morning"] + ask.GREET["plain"]))
         self.assertIn("The bots have closed 2 trades today, +$140.00 in all.", r.text)
-        self.assertIn("**Gambi** is long QQQ. Today: 2 closed trades, +$140.00. 1 position open.", r.text)
+        self.assertIn("**Gambi** (AKA Swing) is long QQQ. Today: 2 closed trades, +$140.00. 1 position open.", r.text)
         self.assertIn("Nothing needs your attention.", r.text)
 
     def test_greetings_alone(self):
@@ -157,7 +157,7 @@ class Answers(unittest.TestCase):
         self.assertIn("No warnings or errors in the last 24 hours.", ask.answer(ask.parse("any errors?"), Ctx()).text)
         e = {"at": "2026-11-30T14:00:00+00:00", "level": "ERROR", "where": "app.swing_live", "msg": "order failed (APIError: boom)"}
         r = ask.answer(ask.parse("anything wrong?"), Ctx(errors={"swing": [e]}))
-        self.assertIn("**Gambi**: 1 error, 0 warnings in the last 24 hours.", r.text)
+        self.assertIn("**Gambi** (AKA Swing): 1 error, 0 warnings in the last 24 hours.", r.text)
         self.assertIn("order failed (APIError: boom)", r.text)
 
     def test_bot_rundown_adds_its_trades(self):
@@ -177,7 +177,7 @@ class Answers(unittest.TestCase):
         r = ask.answer(ask.parse("hey, how's this week going so far?"), ctx)
         self.assertIn("Here's where things stand.\nThis week so far (Mon Nov 30 to today", r.text)
         self.assertIn("2 closed trades, **+$40.00** on paper.", r.text)
-        self.assertIn("• **Gambi**: 2 closed trades, 1 won, **+$40.00** (model +$25.00).", r.text)
+        self.assertIn("• **Gambi** (AKA Swing): 2 closed trades, 1 won, **+$40.00** (model +$25.00).", r.text)
         self.assertIn("• **Bumi**: no trades. Plans made on 1 day, all with no orders so far; latest VIX 22.4, market not calm.", r.text)
 
     def test_greeting_with_a_command(self):
@@ -222,7 +222,7 @@ class Context(unittest.TestCase):
                     return Session(day, dtime(9, 30), dtime(16, 0)) if day.weekday() < 5 else None
             ctx = head.AskContext(log, Cal(), datetime.now(timezone.utc))
             r = ask.answer(ask.parse("hey, how are we doing today"), ctx)
-            self.assertIn("**Gambi** is flat and watching for a breakout.", r.text)
+            self.assertIn("**Gambi** (AKA Swing) is flat and watching for a breakout.", r.text)
             log.close()
 
 
@@ -322,6 +322,12 @@ class Gambi(unittest.TestCase):
             self.assertEqual((a.bot, "bot" in a.intents), ("swing", True), q)
         self.assertEqual(ask.parse("how are gambi and swing doing").bot, "swing")
 
+    def test_one_bot_status_is_just_that_bot(self):
+        for q in ("gambi status", "swing status", "Gambi?", "how's swing doing"):
+            r = ask.answer(ask.parse(q), Ctx()).text
+            self.assertTrue(r.startswith("**Gambi** (AKA Swing)"), (q, r))
+            self.assertNotIn("Bumi", r, q)
+
     def test_uri_says_gambi(self):
         r = ask.answer(ask.parse("flatten gambi"), Ctx())
         self.assertIn("**flatten Gambi** (AKA Swing)", r.text)
@@ -415,7 +421,7 @@ class BumiNextAndLastWeek(unittest.TestCase):
         text = ask.answer(a, ctx).text
         self.assertIn("Last week (Mon Nov 23 to Fri Nov 27", text)
         self.assertIn("1 closed trade, **+$11.07** on paper.", text)
-        self.assertIn("• **Gambi**: 1 closed trade, 1 won, **+$11.07** (model +$9.00).", text)
+        self.assertIn("• **Gambi** (AKA Swing): 1 closed trade, 1 won, **+$11.07** (model +$9.00).", text)
         self.assertNotIn("40.00", text)                                           # this week's trades stay out
 
 

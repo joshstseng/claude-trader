@@ -66,7 +66,7 @@ class Journal(unittest.TestCase):
 
     def test_unknown_bot_and_date_filter(self):
         data, text = journal.build(PAIRS, bot="zed")
-        self.assertEqual(data, b""); self.assertIn("No bot called **zed**", text); self.assertIn("Gambi, Bumi", text)
+        self.assertEqual(data, b""); self.assertIn("No bot called **zed**", text); self.assertIn("Gambi (AKA Swing), Bumi", text)
         data, text = journal.build(PAIRS, start="2026-12-01")
         self.assertIn("from Dec 1", text)
         self.assertEqual(unzip(data)["swing-trades.csv"], [])
