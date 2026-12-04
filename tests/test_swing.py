@@ -218,7 +218,7 @@ class Live(unittest.TestCase):
         self.assertIn("paused", r.status_text(d))
         self.at(r, 9, 1); self.force(r); self.at(r, 10, 0)
         self.assertEqual(self.broker.sent, [])                                 # no new entry while paused
-        self.assertTrue(any("paused, so it skipped" in x for x in self.posts))
+        self.assertTrue(any("paused, so he skipped" in x for x in self.posts))
         text, ack = r.bot_command("resume:swing", d)
         self.assertEqual(ack, "resumed"); self.assertFalse(self.state.doc["paused"])
         text, ack = r.bot_command("flatten:swing", d)
@@ -251,7 +251,7 @@ class Fleet(unittest.TestCase):
 class Morning(Live):
     def test_one_card_after_the_first_bar_and_it_never_blocks_trading(self):
         r = self.routine(); self.at(r, 9, 1); self.force(r); self.at(r, 9, 35); self.at(r, 9, 40)
-        cards = [x for x in self.posts if "Swing's rundown" in x]
+        cards = [x for x in self.posts if "🎯" in x]
         self.assertEqual(len(cards), 1)
         self.assertIn("long above", cards[0]); self.assertIn("short below", cards[0]); self.assertIn("shares", cards[0])
         self.assertEqual(self.broker.sent, [])
@@ -270,7 +270,7 @@ class Morning(Live):
 
     def test_no_late_card_after_a_restart_past_ten(self):
         r = self.routine(); self.at(r, 9, 1); self.force(r); self.at(r, 10, 5)
-        self.assertFalse([x for x in self.posts if "Swing's rundown" in x])
+        self.assertFalse([x for x in self.posts if "🎯" in x])
 
     def test_preview_posts_saved_levels_and_sends_no_orders(self):
         r = self.routine(); self.assertEqual(r.morning_preview(DAY.isoformat()), f"no levels saved for {DAY.isoformat()}")
@@ -407,7 +407,7 @@ class FrozenFeed(Live):
 
     def test_close_now_exits_at_once(self):
         r = self.entered(); self.freeze(r, 6); self.at(r, 10, 15, 50)
-        self.assertEqual(r.request_close(DAY.isoformat()), "Closing now. Swing will confirm in #system.")
+        self.assertEqual(r.request_close(DAY.isoformat()), "Closing now. Gambi will confirm in #system.")
         self.at(r, 10, 15, 55); self.at(r, 10, 16, 0)
         self.assertEqual(self.broker.pos, 0)
         self.assertEqual(self.state.ledger["closed"][-1]["why"], "data outage (closed by you)")
@@ -530,3 +530,15 @@ class Pings(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class MorningTitle(unittest.TestCase):
+    def test_title_rotates_and_never_says_swings_rundown(self):
+        m = {"up": [0] * 5 + [500.0], "down": [0] * 5 + [490.0], "weight": 1.0}
+        seen = set()
+        for k in range(6):
+            t = L.morning_text((date(2026, 12, 4) + timedelta(days=k)).isoformat(), "QQQ", 495.0, m, 495.0, 50_000)
+            self.assertNotIn("Swing's rundown", t)
+            seen.add(t.split("\n")[0])
+        self.assertEqual(len(seen), 6)
+        self.assertIn("Today's Swing setup · Fri Dec 4", L.morning_text("2026-12-04", "QQQ", 495.0, m, 495.0, 50_000))

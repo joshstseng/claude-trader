@@ -301,6 +301,10 @@ MORNING_LINES = {
 }
 
 
+MORNING_TITLES = ("Strategy today for {d}", "The Gambi rundown · {d}", "Swing strategy rundown · {d}",
+                  "Gambi's game plan · {d}", "Today's Swing setup · {d}", "Gambi's read on {d}")
+
+
 def morning_text(key: str, sym: str, first_open: float, m: dict, prev: float, reference_usd: float) -> str:
     """Swing's short card after the first bar. Levels are the 10:00 check's; it changes no trading decision."""
     day = date.fromisoformat(key)
@@ -310,7 +314,8 @@ def morning_text(key: str, sym: str, first_open: float, m: dict, prev: float, re
     options = MORNING_LINES[mood]
     line = options[day.toordinal() % len(options)].format(up=f"${up:,.2f}", down=f"${down:,.2f}")
     qty = math.floor(weight * reference_usd / first_open)
-    return (f"🎯 **Swing's rundown · {day:%a %b %d}**\n*{line}*\n\n📈 {sym} long above **${up:,.2f}**\n"
+    title = MORNING_TITLES[day.toordinal() % len(MORNING_TITLES)].format(d=f"{day:%a %b} {day.day}")
+    return (f"🎯 **{title}**\n*{line}*\n\n📈 {sym} long above **${up:,.2f}**\n"
             f"📉 {sym} short below **${down:,.2f}**\n📦 Size: **{qty:,} shares** (about ${qty * first_open:,.0f}, {weight:.2f}x)\n"
             "-# Levels are for the 10:00 AM ET check and shift through the day. Between them, I stay flat.")
 
@@ -369,7 +374,7 @@ class Routine:
             rec = {"skip": "shortened session", "pending": None, "summary": False}
             self.state.doc["days"][key] = rec
             self.state.save()
-            self.post("system", f"⏭️ **Swing v1.1 is off today** ({key}): shortened sessions were not part of its backtest.", False)
+            self.post("system", f"⏭️ **Gambi is off today** ({key}): shortened sessions were not part of the Swing strategy's backtest.", False)
             return rec
         if self.retry_at and t < self.retry_at:
             return None
@@ -381,7 +386,7 @@ class Routine:
             log.exception("couldn't prepare %s", key)
             self.retry_at = t + timedelta(seconds=60)
             if t >= session.at(session.open):
-                self.warn_once(f"{key}:context", f"⚠️ **Swing v1.1 has no setup for {key}** ({type(e).__name__}). No new trades until it can read history.")
+                self.warn_once(f"{key}:context", f"⚠️ **Gambi has no Swing setup for {key}** ({type(e).__name__}). No new trades until it can read history.")
             return None
         self.retry_at = None
         rec = {"context": ctx, "v11": None, "v1": None, "pending": None, "halted": False, "missed": -1, "summary": False}
@@ -398,7 +403,7 @@ class Routine:
             rows = self.today(t.date())
         except Exception as e:  # noqa: BLE001
             log.warning("today's bars failed: %s", e)
-            self.start_outage(rec, key, t, "aren't loading", f"Swing can't reach the live data feed ({type(e).__name__})")
+            self.start_outage(rec, key, t, "aren't loading", f"Gambi can't reach the live data feed ({type(e).__name__})")
             return
         ks = [(x.astimezone(NY).hour * 60 + x.astimezone(NY).minute - 570) // 5 for x, *_ in rows]
         have, newest = k in ks, max(ks, default=-1)
@@ -475,14 +480,14 @@ class Routine:
             if self.broker_down_since is None:
                 self.broker_down_since = t
             elif (t - self.broker_down_since).total_seconds() >= self.risk.get("broker_warn_after_s", 60):
-                self.warn_once(f"{key}:broker", "⚠️ **Swing v1.1 can't reach Alpaca.** It keeps retrying; the resting emergency stop "
+                self.warn_once(f"{key}:broker", "⚠️ **Gambi can't reach Alpaca.** It keeps retrying; the resting emergency stop "
                                "protects any open position meanwhile.")
             return
         if self.broker_down_since is not None:
             self.broker_down_since = None
             if f"{key}:broker" in self.warned:
                 self.warned.discard(f"{key}:broker")
-                self.post("system", "✅ **Swing v1.1:** Alpaca is reachable again.", False)
+                self.post("system", "✅ **Gambi:** Alpaca is reachable again.", False)
         cap = self.max_shares(rec, px)
         if cap is not None and abs(pos) > cap:
             self.halt(rec, key, f"position of {abs(pos)} sh is over the {cap} sh cap")
@@ -503,7 +508,7 @@ class Routine:
             rec["blind_exit"], rec["closed_by_you"] = True, mine
             rec["missed"] = (rec.get("v11") or {}).get("signal_bar", -1)   # don't re-enter the same signal when data returns
             self.state.save()
-            self.post("system", f"🛑 **Swing:** closing the {self.sym} position now: " + ("you pressed **Close now**." if mine else
+            self.post("system", f"🛑 **Gambi:** closing the {self.sym} position now: " + ("you pressed **Close now**." if mine else
                       f"still no live bars after {int(blind // 60)} minutes.") + " New trades resume when bars are back.", False)
         want = self.target(rec, t, session)
         if pos and (want == 0 or (pos > 0) != (want > 0)):
@@ -527,13 +532,13 @@ class Routine:
                 rec["missed"] = m["signal_bar"]
                 self.state.save()
                 rec["skips"] = rec.get("skips", 0) + 1
-                self.post("system", "⏸️ Swing v1.1 is paused, so it skipped a new entry.", False)
+                self.post("system", "⏸️ Gambi is paused, so he skipped a new entry.", False)
                 return
             if rec.get("done_bar", -1) - m["signal_bar"] > 1:
                 rec["missed"] = m["signal_bar"]
                 self.state.save()
                 rec["skips"] = rec.get("skips", 0) + 1
-                self.post("system", "⏭️ Swing v1.1 skipped an entry because the signal was more than one bar old.", True)
+                self.post("system", "⏭️ Gambi skipped an entry because the Swing signal was more than one bar old.", True)
                 return
             qty = math.floor(m["weight"] * self.ref / rec["last_close"])
             if cap is not None:
@@ -557,7 +562,7 @@ class Routine:
             if not have:
                 rec["pending"] = None
                 self.state.save()
-                self.warn_once(f"{key}:order:{cid}", f"⚠️ **Swing v1.1 order failed:** {side} {qty} {self.sym} ({type(e).__name__}). It will retry if still wanted.")
+                self.warn_once(f"{key}:order:{cid}", f"⚠️ **Gambi's order failed:** {side} {qty} {self.sym} ({type(e).__name__}). It will retry if still wanted.")
 
     def poll(self, rec: dict, key: str, t: datetime) -> None:
         p = rec["pending"]
@@ -571,17 +576,17 @@ class Routine:
             if age >= 30:
                 rec["pending"] = None
                 self.state.save()
-                self.warn_once(f"{key}:missing:{p['id']}", f"⚠️ **Swing v1.1:** order {p['id']} was not found at Alpaca.")
+                self.warn_once(f"{key}:missing:{p['id']}", f"⚠️ **Gambi:** order {p['id']} was not found at Alpaca.")
             return
         if o["status"] == "filled" or o["status"] in ("canceled", "expired", "rejected", "done_for_day"):
             if o["filled_qty"] and o["filled_price"]:
                 self.book(p["side"], o["filled_qty"], o["filled_price"], key, t, p["why"])
             if o["status"] != "filled":
-                self.post("system", f"⚠️ **Swing v1.1 order {o['status']}:** {p['side']} {p['qty']} {self.sym}, filled {o['filled_qty']}.", True)
+                self.post("system", f"⚠️ **Gambi's order {o['status']}:** {p['side']} {p['qty']} {self.sym}, filled {o['filled_qty']}.", True)
             rec["pending"] = None
             self.state.save()
         elif age >= 120:
-            self.warn_once(f"{key}:slow:{p['id']}", f"⚠️ **Swing v1.1:** {p['side']} {p['qty']} {self.sym} is still {o['status']} after 2 minutes.")
+            self.warn_once(f"{key}:slow:{p['id']}", f"⚠️ **Gambi:** {p['side']} {p['qty']} {self.sym} is still {o['status']} after 2 minutes.")
 
     def book(self, side: str, qty: int, price: float, key: str, t: datetime, why: str) -> None:
         led = self.state.ledger
@@ -612,7 +617,7 @@ class Routine:
             return
         rec["halted"], rec["halt_why"] = True, why
         self.state.save()
-        self.post("system", f"🛑 **Swing v1.1 stopped for today:** {why}. Any open position is being closed.", True)
+        self.post("system", f"🛑 **Gambi stopped for today:** {why}. Any open position is being closed.", True)
 
     def max_shares(self, rec: dict, px: float | None) -> int | None:
         price = px or rec.get("last_close")
@@ -634,7 +639,7 @@ class Routine:
         if not pos:
             return False
         if t >= session.at(session.close) + timedelta(seconds=60):
-            self.warn_once(f"{key}:overnight", f"⚠️ **Swing v1.1 is still holding {abs(pos)} {self.sym} after the close.** "
+            self.warn_once(f"{key}:overnight", f"⚠️ **Gambi is still holding {abs(pos)} {self.sym} after the close.** "
                            "It will exit at the next open. Check its Alpaca account.")
             return False
         if t >= session.at(self.backup_at) and not rec.get("backup_done"):
@@ -642,7 +647,7 @@ class Routine:
             self.state.ledger["stop"] = None              # close_all cancels it at Alpaca
             self.state.save()
             self.broker.close_all()
-            self.post("system", f"🛟 **Swing v1.1:** {abs(pos)} {self.sym} was still open at {self.backup_at:%-I:%M:%S %p}, "
+            self.post("system", f"🛟 **Gambi:** {abs(pos)} {self.sym} was still open at {self.backup_at:%-I:%M:%S %p}, "
                       "so it closed everything.", True)
             return True
         return False
@@ -654,7 +659,7 @@ class Routine:
         self.note_outage(rec, key, t)
         lot, st = self.state.ledger["open"], self.state.ledger.get("stop")
         mins = int(self.risk.get("blind_after_s", 180)) // 60
-        text = f"🛑 **Swing: live price bars {verb}.** {detail}."
+        text = f"🛑 **Gambi: live price bars {verb}.** {detail}."
         if lot and self.mode == "paper":
             text += (f"\n**In a trade:** {'long' if lot['side'] > 0 else 'short'} {lot['qty']} {self.sym} · **closing automatically in "
                      f"{mins} minutes** unless bars come back.\nNo new trades until bars return."
@@ -673,18 +678,18 @@ class Routine:
     def end_outage(self, rec: dict, key: str) -> None:
         rec["blind_since"], rec["blind_exit"], rec["close_now"] = None, False, False
         self.state.save()
-        self.post("system", "✅ **Swing:** bars are loading again. New trades resume at the next signal.", False)
+        self.post("system", "✅ **Gambi:** bars are loading again. New trades resume at the next signal.", False)
 
     def request_close(self, key: str) -> str:
         """The Close now button: exit at once instead of waiting out the outage timer."""
         rec = self.state.day(key)
         if not rec or not rec.get("blind_since"):
-            return "Bars are loading again, so Swing is managing its trade normally. Nothing to do."
+            return "Bars are loading again, so Gambi is managing his trade normally. Nothing to do."
         if not self.state.ledger["open"]:
-            return "Swing isn't in a trade anymore, so there's nothing to close."
+            return "Gambi isn't in a trade anymore, so there's nothing to close."
         rec["close_now"] = True
         self.state.save()
-        return "Closing now. Swing will confirm in #system."
+        return "Closing now. Gambi will confirm in #system."
 
     def note_outage(self, rec: dict, key: str, t: datetime) -> None:
         if rec.get("blind_since"):
@@ -763,7 +768,7 @@ class Routine:
             if not have:
                 self.state.ledger["stop"] = None
                 self.state.save()
-                self.warn_once(f"{key}:stopfail", f"⚠️ **Swing v1.1 couldn't place its emergency stop** ({type(e).__name__}). "
+                self.warn_once(f"{key}:stopfail", f"⚠️ **Gambi couldn't place his emergency stop** ({type(e).__name__}). "
                                "It will keep trying.")
 
     def reconcile(self, pos: int, px: float | None, rec: dict, key: str, t: datetime) -> None:
@@ -778,14 +783,14 @@ class Routine:
                       f"{by} (estimated price)" if by else "closed outside the bot (estimated price)")
             self.state.save()
             if not by:
-                self.post("system", f"⚠️ **Swing v1.1:** the {self.sym} position was closed outside the bot. P&L uses an estimated price.", True)
+                self.post("system", f"⚠️ **Gambi:** the {self.sym} position was closed outside the bot. P&L uses an estimated price.", True)
         else:
-            self.warn_once(f"{key}:mismatch:{pos}:{have}", f"⚠️ **Swing v1.1 position mismatch:** Alpaca shows {pos}, its records show {have}.")
+            self.warn_once(f"{key}:mismatch:{pos}:{have}", f"⚠️ **Gambi position mismatch:** Alpaca shows {pos}, its records show {have}.")
 
     def finish(self, rec: dict, key: str, t: datetime) -> None:
         if rec.get("skip"):
             try:                                          # Uri's daily summary waits for every bot's report, even on a day off
-                self.report(key, f"⏭️ **Swing v1.1 · {key}** · off today ({rec['skip']}), no trades by design.")
+                self.report(key, f"⏭️ **Gambi · {key}** · off today ({rec['skip']}), no trades by design.")
             except Exception:  # noqa: BLE001
                 log.warning("couldn't hand in the day-off report", exc_info=True)
             rec["summary"] = True
@@ -803,7 +808,7 @@ class Routine:
         day = [x for x in self.state.ledger["closed"] if x["day"] == key]
         paper = sum(x["pnl"] for x in day)
         m11, m1 = rec.get("v11") or {"pnl": 0, "trades": 0}, rec.get("v1") or {"pnl": 0, "trades": 0}
-        text = (f"📊 **Swing v1.1 · {key}**\nPaper: **{_usd(paper)}** · {len(day)} closed trade{'' if len(day) == 1 else 's'} · {self.mode} mode\n"
+        text = (f"📊 **Gambi · Swing v1.1 · {key}**\nPaper: **{_usd(paper)}** · {len(day)} closed trade{'' if len(day) == 1 else 's'} · {self.mode} mode\n"
                 f"Model v1.1: {_usd(m11['pnl'] * self.ref)} ({m11['trades']} trades)\nModel v1 baseline: {_usd(m1['pnl'] * self.ref)} ({m1['trades']} trades)"
                 + (f"\n🛑 Stopped early: {rec['halt_why']}" if rec.get("halt_why") else ""))
         try:

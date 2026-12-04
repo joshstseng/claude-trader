@@ -183,7 +183,7 @@ async def live() -> None:
                     if c["command"] == "flatten":
                         async with busy:
                             result = await asyncio.to_thread(routine.flatten, datetime.now(NY).date().isoformat())
-                        await post_async("system", f"🛑 **Swing v1.1 flatten:** {result}", False)
+                        await post_async("system", f"🛑 **Gambi flatten:** {result}", False)
                     elif c["command"] == "unping":
                         async with busy:
                             trades = list(state.ledger["closed"])
@@ -222,7 +222,7 @@ async def live() -> None:
         if bot.done():
             bot.result()
         equity = await asyncio.to_thread(broker.equity)
-        await post_async("system", f"🟢 **Swing v1.1 online** · {'**paper orders on**' if run_mode == 'paper' else '👻 shadow, no orders'}"
+        await post_async("system", f"🟢 **Gambi online** · Swing v1.1 · {'**paper orders on**' if run_mode == 'paper' else '👻 shadow, no orders'}"
                          f" · account ${equity:,.0f}", False)
         try:
             have = {k.rsplit(":", 1)[1] for k, _ in await asyncio.to_thread(db.fleet_prefix, "daily:swing:")}
@@ -238,7 +238,7 @@ async def live() -> None:
         except asyncio.CancelledError:
             log.info("Stopping")
             try:
-                await asyncio.wait_for(post_async("system", "🔴 **Swing v1.1 stopped.** No new orders until it's back.", False), 10)
+                await asyncio.wait_for(post_async("system", "🔴 **Gambi stopped.** No new orders until he's back.", False), 10)
             except Exception:  # noqa: BLE001
                 pass
         finally:
